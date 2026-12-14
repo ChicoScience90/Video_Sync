@@ -1,0 +1,14 @@
+# Instale com: python -m pip install -r requirements.txt
+# (o baixar_gif.py não precisa de nada disso; usa só o Python)
+
+# baixa os vídeos (o "deno" resolve as proteções do YouTube)
+yt-dlp[default,deno]
+
+# ffmpeg pronto para usar: junta vídeo e áudio, converte para MP3, corta trechos
+imageio-ffmpeg
+
+# a janela do baixador.py (usa o Edge WebView2, que já vem no Windows)
+pywebview
+
+# Para gerar o programa empacotado (empacotar.py), instale também:
+#   python -m pip install pyinstaller

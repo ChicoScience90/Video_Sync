@@ -1,0 +1,20 @@
+# Arquivos baixados: ficam só no computador de quem usa
+videos_baixados/
+audios_extraidos/
+gifs_baixados/
+
+# Downloads interrompidos
+*.part
+*.ytdl
+
+# Cache do Python
+__pycache__/
+*.pyc
+
+# Programa empacotado (gerado pelo empacotar.py; o zip vai nos Releases do GitHub)
+build/
+dist/
+*.spec
+
+# Configurações pessoais do editor
+.vscode/

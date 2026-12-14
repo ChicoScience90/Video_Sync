@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Baixador</title>
+  <link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+
+  <!-- ─── Topo ──────────────────────────────────────────────────────────────────── -->
+  <header class="topo">
+    <div class="marca">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M6 19.5h12"/></svg>
+      </div>
+      <div>
+        <h1>Baixador</h1>
+        <p>Vídeos, músicas e GIFs</p>
+      </div>
+    </div>
+    <button id="abrir-configuracoes" class="botao-icone" title="Configurações">
+      <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <!-- ─── Pedido: link da internet ou vídeo do computador ─────────────────────── -->
+    <section class="pedido cartao">
+      <div id="abas" class="abas" role="tablist">
+        <button id="aba-internet" class="aba" data-aba="internet" role="tab"
+                aria-controls="painel-internet" aria-selected="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z"/></svg>
+          Baixar da internet
+        </button>
+        <button id="aba-computador" class="aba" data-aba="computador" role="tab"
+                aria-controls="painel-computador" aria-selected="false">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/></svg>
+          Converter vídeo do computador
+        </button>
+      </div>
+
+      <!-- as duas abas ficam no mesmo lugar (veja .paineis no estilo.css) -->
+      <div class="paineis">
+        <!-- ─── Aba 1: link da internet ─────────────────────────────────────────── -->
+        <div id="painel-internet" class="painel" role="tabpanel"
+             aria-labelledby="aba-internet">
+          <div class="campo-link">
+            <svg class="icone-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+            <input id="link" type="text" autocomplete="off" spellcheck="false"
+                   placeholder="Cole aqui o link do vídeo, da música ou do GIF">
+            <button id="colar" class="botao-secundario" title="Colar o link copiado">
+              <svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h1.5A2.5 2.5 0 0 1 20 7.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 18.5v-11A2.5 2.5 0 0 1 6.5 5H8"/></svg>
+              Colar
+            </button>
+          </div>
+
+          <div class="linha-opcoes">
+            <!-- vídeo/áudio para links comuns; GIF/MP4 para links do GIPHY -->
+            <div id="tipos" class="segmentos" role="radiogroup">
+              <button data-tipo="video" role="radio">
+                <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9.5 4.5 2.5-4.5 2.5z"/></svg>
+                Vídeo
+              </button>
+              <button data-tipo="audio" role="radio">
+                <svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>
+                Só áudio (MP3)
+              </button>
+            </div>
+            <div id="formatos-gif" class="segmentos" role="radiogroup" hidden>
+              <button data-formato="gif" role="radio">GIF</button>
+              <button data-formato="mp4" role="radio" title="Arquivo bem menor, bom para WhatsApp (mas perde o fundo transparente dos stickers)">MP4</button>
+            </div>
+
+            <label id="caixa-qualidade" class="seletor">
+              <span>Qualidade</span>
+              <select id="qualidade">
+                <option value="">Melhor</option>
+                <option value="2160">4K (2160p)</option>
+                <option value="1440">1440p</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+                <option value="360">360p</option>
+              </select>
+            </label>
+
+            <button id="baixar" class="botao-principal">
+              <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M6 19.5h12"/></svg>
+              Baixar
+            </button>
+          </div>
+
+          <div id="extras" class="linha-extras">
+            <label class="marcador">
+              <input id="usar-trecho" type="checkbox">
+              <span>Só um trecho</span>
+            </label>
+            <span id="campos-trecho" class="campos-trecho" hidden>
+              de <input id="trecho-inicio" type="text" placeholder="0:00"
+                      inputmode="numeric">
+              até <input id="trecho-fim" type="text" placeholder="o fim"
+                       inputmode="numeric">
+            </span>
+
+            <label id="caixa-playlist" class="marcador" hidden>
+              <input id="playlist" type="checkbox">
+              <span>Playlist inteira</span>
+            </label>
+          </div>
+
+          <p id="mensagem" class="mensagem" role="alert" hidden></p>
+        </div>
+
+        <!-- ─── Aba 2: vídeo do computador vira áudio ───────────────────────────── -->
+        <div id="painel-computador" class="painel" role="tabpanel"
+             aria-labelledby="aba-computador" hidden>
+          <div id="area-soltar" class="area-soltar"
+               title="Escolher vídeos do computador">
+            <div class="icone-soltar">
+              <svg viewBox="0 0 24 24"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 14.5v2A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5v-2"/></svg>
+            </div>
+            <div class="texto-soltar">
+              <strong>Arraste os vídeos para cá</strong>
+              <span>Vários de uma vez, ou até uma pasta inteira</span>
+            </div>
+            <button id="escolher-videos" class="botao-principal">
+              <svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>
+              Escolher vídeos...
+            </button>
+          </div>
+
+          <div class="linha-conversao">
+            <label class="seletor">
+              <span>Converter para</span>
+              <select id="formato-audio">
+                <option value="mp3">MP3</option>
+                <option value="m4a">M4A (AAC)</option>
+                <option value="flac">FLAC (sem perda)</option>
+                <option value="wav">WAV (sem compressão)</option>
+                <option value="ogg">OGG (Vorbis)</option>
+                <option value="opus">OPUS</option>
+              </select>
+            </label>
+            <p class="ajuda">O áudio vai para a pasta dos downloads. O vídeo não
+              muda.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ─── Aviso de atualização ────────────────────────────────────────────────── -->
+    <div id="faixa-atualizacao" class="faixa" hidden>
+      <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+      <span id="texto-atualizacao"></span>
+      <button id="atualizar-agora" class="botao-secundario">Atualizar</button>
+    </div>
+
+    <!-- ─── Lista de downloads ──────────────────────────────────────────────────── -->
+    <section class="lista">
+      <div class="lista-topo">
+        <h2>Downloads <span id="contador" class="contador"></span></h2>
+        <button id="limpar" class="botao-texto" hidden>Limpar terminados</button>
+      </div>
+
+      <ul id="tarefas"></ul>
+
+      <!-- muda conforme a aba escolhida -->
+      <div id="vazio" class="vazio">
+        <div id="vazio-internet">
+          <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M6 19.5h12"/></svg>
+          <p><strong>Cole um link e clique em Baixar.</strong></p>
+          <p>Funciona com YouTube, Instagram, TikTok, X, Facebook, GIPHY e muitos
+             outros sites.</p>
+        </div>
+        <div id="vazio-computador" hidden>
+          <svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>
+          <p><strong>Arraste um vídeo para a janela.</strong></p>
+          <p>Ele vira áudio com o mesmo nome, na pasta dos downloads. Também troca o
+             formato de músicas.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ─── Rodapé ────────────────────────────────────────────────────────────────── -->
+  <footer class="rodape">
+    <button id="abrir-pasta" class="botao-secundario">
+      <svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>
+      Abrir pasta dos downloads
+    </button>
+    <div class="versoes">
+      <span id="versoes"></span>
+      <button id="atualizar" class="botao-texto">Atualizar</button>
+    </div>
+  </footer>
+
+  <!-- ─── Configurações ─────────────────────────────────────────────────────────── -->
+  <dialog id="configuracoes" class="dialogo">
+    <h2>Configurações</h2>
+
+    <div class="grupo">
+      <h3>Pasta dos downloads</h3>
+      <div class="linha-pasta">
+        <code id="pasta"></code>
+        <button id="trocar-pasta" class="botao-secundario">Trocar...</button>
+      </div>
+    </div>
+
+    <div class="grupo">
+      <h3>Login do navegador</h3>
+      <select id="navegador"></select>
+      <p class="ajuda">Só para vídeos que pedem login, ou quando o YouTube pede para
+        confirmar que você não é um robô. O Baixador usa a sua conta do navegador
+        escolhido. Funciona melhor com o Firefox. Deixe o navegador fechado enquanto
+        baixa.</p>
+    </div>
+
+    <div class="grupo">
+      <h3>Sobre</h3>
+      <p class="ajuda"><span id="sobre"></span><br>
+        Feito com yt-dlp e FFmpeg. Baixe só o que você tem direito de baixar.</p>
+      <button id="abrir-registro" class="botao-texto">Abrir o registro (para mandar
+        quando der problema)</button>
+    </div>
+
+    <div class="botoes-dialogo">
+      <button id="fechar-configuracoes" class="botao-principal">Pronto</button>
+    </div>
+  </dialog>
+
+  <!-- ─── Fechar com download em andamento ──────────────────────────────────────── -->
+  <dialog id="confirmar-saida" class="dialogo pequeno">
+    <h2>Fechar o Baixador?</h2>
+    <p>Ainda tem download em andamento. Se fechar agora, ele é cancelado.</p>
+    <div class="botoes-dialogo">
+      <button id="continuar" class="botao-secundario">Continuar baixando</button>
+      <button id="sair" class="botao-perigo">Fechar mesmo assim</button>
+    </div>
+  </dialog>
+
+  <!-- ─── Avisos rápidos ────────────────────────────────────────────────────────── -->
+  <div id="aviso" class="aviso" role="status" hidden>
+    <span id="texto-aviso"></span>
+    <button id="acao-aviso" class="botao-texto" hidden></button>
+  </div>
+
+  <!-- ─── Arrastando arquivos para a janela ─────────────────────────────────────── -->
+  <div id="soltar-aqui" class="soltar-aqui" hidden>
+    <div class="soltar-caixa">
+      <svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>
+      <strong>Solte para converter em áudio</strong>
+      <span id="soltar-formato"></span>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
