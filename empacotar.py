@@ -167,6 +167,8 @@ def rodar_pyinstaller(versao: str) -> None:
         "--version-file", str(ficha),
         "--add-data", f"{PROJETO / 'interface'}{os.pathsep}interface",
         "--add-data", f"{FERRAMENTAS}{os.pathsep}ferramentas",
+        # corrige o caminho do Python.Runtime.dll do pythonnet em qualquer pasta
+        "--runtime-hook", str(PROJETO / "hook_pythonnet.py"),
         # a ficha do yt-dlp diz a versão que veio junto (veja atualizacao.py)
         "--copy-metadata", "yt-dlp",
         "--distpath", str(SAIDA),
