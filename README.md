@@ -16,12 +16,16 @@ jeitos:
 Os downloads de vídeo usam o [yt-dlp](https://github.com/yt-dlp/yt-dlp) e as
 conversões usam o [ffmpeg](https://ffmpeg.org).
 
+**[⬇ Baixar a versão mais nova do programa](https://github.com/ChicoScience90/Video_Sync/releases/latest)**
+(Windows 10 e 11)
+
 ## Programa com janela
 
 ### Como instalar
 
-1. Baixe o **`Baixador.zip`** na página de [Releases](../../releases) deste
-   repositório.
+1. Baixe o **`Baixador.zip`** na página de
+   [Releases](https://github.com/ChicoScience90/Video_Sync/releases/latest) deste
+   repositório (fica em **Assets**, no fim da versão).
 2. Clique com o botão direito no zip e escolha **Extrair tudo...**. Não abra o
    programa direto de dentro do zip.
 3. Entre na pasta `Baixador` e dê dois cliques em **`Baixador.exe`**.
@@ -92,24 +96,34 @@ python -m pip install pyinstaller
 python empacotar.py
 ```
 
-O resultado fica em `dist\Baixador.zip` (aproximadamente 100 MB). Para publicar,
-abra a página do repositório no GitHub, clique em **Releases** → **Draft a new
-release**, crie uma tag com a versão (por exemplo `v1.1.0`), anexe o `Baixador.zip`
-e publique.
+O resultado fica em `dist\Baixador.zip` (aproximadamente 100 MB). O zip **não vai
+para o repositório** (a pasta `dist/` está no `.gitignore`): ele é publicado à parte,
+nos Releases.
 
-Para lançar uma versão nova, mude o `VERSAO` no `baixador.py`, gere o zip de novo e
-publique outro release. Quem já usa o programa apaga a pasta velha e extrai a nova:
-os downloads e as configurações ficam em outras pastas, então nada se perde.
+Para lançar uma versão nova:
+
+1. Mude o `VERSAO` no `baixador.py` (por exemplo, de `1.1.0` para `1.2.0`).
+2. Gere o zip de novo com `python empacotar.py` e teste o `Baixador.exe` extraído.
+3. Envie o código: no GitHub Desktop, escreva um resumo, clique em **Commit to
+   main** e depois em **Push origin**.
+4. Na [página do repositório](https://github.com/ChicoScience90/Video_Sync), clique
+   em **Releases** → **Draft a new release**, crie uma tag com a versão (por exemplo
+   `v1.2.0`), anexe o `Baixador.zip` e publique.
+
+Quem já usa o programa apaga a pasta velha e extrai a nova: os downloads e as
+configurações ficam em outras pastas, então nada se perde.
 
 Como o programa é feito:
 
-| Arquivo          | O que faz                                                  |
-| ---------------- | ---------------------------------------------------------- |
-| `baixador.py`    | abre a janela e liga a tela ao motor                       |
-| `interface/`     | a tela, em HTML, CSS e JavaScript                          |
-| `motor.py`       | a fila de downloads e conversões (usa os scripts abaixo)   |
-| `atualizacao.py` | mantém o yt-dlp em dia, inclusive no programa empacotado   |
-| `empacotar.py`   | gera o `Baixador.zip` com o PyInstaller                    |
+| Arquivo             | O que faz                                                  |
+| ------------------- | ---------------------------------------------------------- |
+| `baixador.py`       | abre a janela e liga a tela ao motor                       |
+| `interface/`        | a tela, em HTML, CSS e JavaScript                          |
+| `motor.py`          | a fila de downloads e conversões (usa os scripts abaixo)   |
+| `atualizacao.py`    | mantém o yt-dlp em dia, inclusive no programa empacotado   |
+| `empacotar.py`      | gera o `Baixador.zip` com o PyInstaller                    |
+| `hook_pythonnet.py` | ajuda o `.exe` a achar o `Python.Runtime.dll` da janela,   |
+|                     | de qualquer pasta em que ele for aberto                    |
 
 ## Scripts para o terminal
 
@@ -119,7 +133,11 @@ Como o programa é feito:
    [python.org/downloads](https://www.python.org/downloads/). No Windows, marque a
    opção **"Add python.exe to PATH"** na primeira tela do instalador.
 2. Baixe este projeto: botão verde **Code** → **Download ZIP**, e extraia a pasta.
-   Se você usa git, também pode clonar o repositório.
+   Se você usa git, também pode clonar o repositório:
+
+   ```
+   git clone https://github.com/ChicoScience90/Video_Sync.git
+   ```
 3. Abra um terminal **dentro da pasta do projeto**. No Windows 11, clique com o botão
    direito dentro da pasta e escolha **"Abrir no Terminal"**.
 4. Instale as dependências:
