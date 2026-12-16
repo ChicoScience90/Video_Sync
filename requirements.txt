@@ -14,5 +14,8 @@ pywebview
 # primeira vez que legenda um vídeo
 faster-whisper
 
+# corta o texto em pedaços para o tradutor de legendas (legendar.py -t pt)
+sentencepiece
+
 # Para gerar o programa empacotado (empacotar.py), instale também:
 #   python -m pip install pyinstaller

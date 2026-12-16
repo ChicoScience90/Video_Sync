@@ -13,7 +13,8 @@ para legendar todos os vídeos de videos_baixados.
 Opções:
     -m medium          modelo: small (rápido, padrão) ou medium (mais preciso, lento)
     -l pt              idioma da fala: auto (padrão), pt, en, es
-    --embutir          também cria uma cópia do vídeo com a legenda dentro (MP4/MKV)
+    -t pt              legenda traduzida: pt, en ou es (ex.: vídeo em inglês -> pt)
+    --embutir         também cria uma cópia do vídeo com a legenda dentro (MP4/MKV)
     --sobrescrever     refaz a legenda mesmo que o .srt já exista
 
 Onde ficam os arquivos:
@@ -24,6 +25,7 @@ Onde ficam os arquivos:
 A transcrição é feita no seu computador, com o Whisper (faster-whisper), sem
 internet e sem conta. Na primeira vez, o programa baixa o modelo de transcrição
 (464 MB no small, 1,4 GB no medium) e guarda em %LOCALAPPDATA%\Baixador\modelos.
+Com -t pt ou -t es, baixa também um tradutor (63 MB ou 83 MB), uma vez só.
 Enquanto transcreve, ele usa cerca de 1 GB de memória.
 
 Com janela: aba "Legendar vídeo" do Baixador (python baixador.py).
@@ -90,6 +92,34 @@ ARQUIVOS_DO_MODELO = ("config.json", "tokenizer.json", "vocabulary.txt", "model.
 
 # código da tela -> código do Whisper (None = detectar sozinho)
 LINGUAS = {"auto": None, "pt": "pt", "en": "en", "es": "es"}
+
+# idioma da legenda, quando ela deve sair traduzida ("" = no idioma da fala)
+TRADUCOES = {"": None, "pt": "pt", "en": "en", "es": "es"}
+
+
+class Tradutor(NamedTuple):
+    pasta: str       # dentro de PASTA_DE_MODELOS
+    url: str         # pacote do Argos Translate (um zip)
+    tamanho_mb: int  # do zip, em MB "do Windows", como o MODELOS
+
+
+# Para o inglês, quem traduz é o próprio Whisper, sem baixar nada. Para os outros
+# idiomas, o Whisper leva a fala para o inglês (se ela já não for) e um tradutor do
+# Argos Translate passa do inglês para o idioma pedido: dois tradutores cobrem
+# qualquer idioma que o Whisper entende. Eles rodam no mesmo CTranslate2 do
+# faster-whisper, no computador, sem internet depois de baixados.
+ARGOS = "https://argos-net.com/v1/translate-{}.argosmodel"
+TRADUTORES = {
+    # o en_pb (português do Brasil) é o OPUS-MT, da Universidade de Helsinque
+    "pt": Tradutor("tradutor-en-pt", ARGOS.format("en_pb-1_9"), 63),
+    # o en_es foi treinado com legendas de filmes (OpenSubtitles)
+    "es": Tradutor("tradutor-en-es", ARGOS.format("en_es-1_0"), 83),
+}
+ARQUIVOS_DO_TRADUTOR = ("model/model.bin", "sentencepiece.model")
+TRECHOS_POR_LOTE = 16  # frases traduzidas de uma vez (e o cancelar entre os lotes)
+
+# certeza mínima da detecção para avisar que o idioma escolhido parece errado
+CERTEZA_PARA_AVISAR = 0.8
 
 # para o relatório ("idioma detectado: português") e a etiqueta da faixa embutida
 NOMES_DAS_LINGUAS = {
@@ -191,9 +221,18 @@ def ler_manifesto(pasta: Path) -> dict[str, int] | None:
 
 def modelo_pronto(nome: str) -> bool:
     """Todos os arquivos estão lá, com o tamanho anotado no manifesto?"""
-    pasta = caminho_do_modelo(nome)
+    return pasta_completa(caminho_do_modelo(nome), ARQUIVOS_DO_MODELO, exatos=True)
+
+
+def pasta_completa(pasta: Path, obrigatorios: tuple, exatos: bool = False) -> bool:
+    """Os arquivos do manifesto estão lá, com o tamanho anotado?
+
+    obrigatorios precisam estar no manifesto; com exatos, só eles podem estar.
+    """
     manifesto = ler_manifesto(pasta)
-    if not manifesto or set(manifesto) != set(ARQUIVOS_DO_MODELO):
+    if not manifesto or not set(obrigatorios) <= set(manifesto):
+        return False
+    if exatos and set(manifesto) != set(obrigatorios):
         return False
     for arquivo, esperado in manifesto.items():
         caminho = pasta / arquivo
@@ -374,6 +413,198 @@ def abrir_modelo(nome: str, ao_progredir: Callable[[int, int], None] | None = No
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────
+# Tradutor
+# ──────────────────────────────────────────────────────────────────────────────────────
+
+def precisa_de_tradutor(traducao: str, idioma: str = "auto") -> bool:
+    """A legenda pedida precisa de um tradutor baixado? (Para o inglês, não.)"""
+    return traducao in TRADUTORES and LINGUAS.get(idioma) != traducao
+
+
+def caminho_do_tradutor(lingua: str) -> Path:
+    return PASTA_DE_MODELOS / TRADUTORES[lingua].pasta
+
+
+def tradutor_pronto(lingua: str) -> bool:
+    return pasta_completa(caminho_do_tradutor(lingua), ARQUIVOS_DO_TRADUTOR)
+
+
+def estado_do_tradutor(lingua: str) -> dict:
+    """Para a janela consultar sem baixar nada."""
+    return {"pronto": tradutor_pronto(lingua),
+            "tamanho_mb": TRADUTORES[lingua].tamanho_mb}
+
+
+def baixar_tradutor(
+    lingua: str, ao_progredir: Callable[[int, int], None] | None = None
+) -> Path:
+    """Baixa o pacote do Argos e guarda só o que o tradutor usa. Devolve a pasta.
+
+    O pacote é um zip com uma pasta dentro: dela saem a pasta "model" (o tradutor
+    para o CTranslate2) e o "sentencepiece.model" (que corta o texto em pedaços).
+    O resto (um separador de frases que não é preciso aqui) fica de fora.
+    """
+    import zipfile
+
+    tradutor = TRADUTORES[lingua]
+    pasta = caminho_do_tradutor(lingua)
+    estimado = tradutor.tamanho_mb * 1024 * 1024
+
+    # o zip e o que sai dele ficam no disco ao mesmo tempo, por um instante
+    livre = shutil.disk_usage(PASTA_DE_MODELOS.anchor or Path.home()).free
+    if livre < estimado * 3:
+        raise ErroLegenda(
+            f"falta espaço no disco para o tradutor: ele precisa de "
+            f"{tamanho(estimado * 3)} e há só {tamanho(livre)} livres.",
+            "Libere espaço no disco e tente de novo.",
+        )
+
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / MANIFESTO).unlink(missing_ok=True)  # incompleto até o fim
+    pacote = pasta / "pacote.zip.part"
+    try:
+        try:
+            with abrir_url(tradutor.url, tempo=60) as resposta, \
+                    pacote.open("wb") as saida:
+                total = int(resposta.headers.get("Content-Length") or 0) or estimado
+                lidos = 0
+                while bloco := resposta.read(1024 * 1024):
+                    saida.write(bloco)
+                    lidos += len(bloco)
+                    if ao_progredir:
+                        ao_progredir(min(lidos, total), total)
+        except OSError as erro:
+            raise ErroLegenda(
+                "o download do tradutor parou no meio.", CONFIRA_A_CONEXAO
+            ) from erro
+
+        try:
+            with zipfile.ZipFile(pacote) as zip_:
+                manifesto = extrair_tradutor(zip_, pasta)
+        except (zipfile.BadZipFile, OSError) as erro:
+            raise ErroLegenda(
+                "o tradutor baixado veio com defeito.", CONFIRA_A_CONEXAO
+            ) from erro
+    finally:
+        pacote.unlink(missing_ok=True)
+
+    (pasta / MANIFESTO).write_text(json.dumps(manifesto, indent=2), encoding="utf-8")
+    return pasta
+
+
+def extrair_tradutor(zip_, pasta: Path) -> dict[str, int]:
+    """Tira do zip a pasta "model" e o "sentencepiece.model". Devolve o manifesto."""
+    from pathlib import PurePosixPath
+
+    manifesto = {}
+    for item in zip_.infolist():
+        partes = PurePosixPath(item.filename).parts[1:]  # sem a pasta de fora
+        if item.is_dir() or not partes:
+            continue
+        if partes[0] != "model" and partes != ("sentencepiece.model",):
+            continue
+        nome = "/".join(partes)
+        destino = dentro_da_pasta(pasta, nome)
+        if item.file_size > 1024 ** 3:  # nenhum arquivo do tradutor chega perto
+            raise ErroLegenda("o tradutor baixado é estranho; nada foi salvo.")
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        temporario = destino.with_name(destino.name + ".part")
+        with zip_.open(item) as entrada, temporario.open("wb") as saida:
+            shutil.copyfileobj(entrada, saida, 1024 * 1024)
+        temporario.replace(destino)
+        manifesto[nome] = destino.stat().st_size
+
+    if not set(ARQUIVOS_DO_TRADUTOR) <= set(manifesto):
+        raise ErroLegenda(
+            "o tradutor no servidor está diferente do esperado.",
+            "Tente de novo mais tarde.",
+        )
+    return manifesto
+
+
+# os tradutores são pequenos (uns 100 MB na memória): ficam abertos depois de usados
+_tradutores_abertos: dict[str, Any] = {}
+
+
+def abrir_tradutor(lingua: str, ao_progredir: Callable[[int, int], None] | None = None):
+    """Devolve o tradutor do inglês para a língua, baixando na primeira vez."""
+    with _trava_do_modelo:
+        if lingua in _tradutores_abertos:
+            return _tradutores_abertos[lingua]
+        if not tradutor_pronto(lingua):
+            baixar_tradutor(lingua, ao_progredir)
+        try:
+            import ctranslate2
+            import sentencepiece
+        except ImportError as erro:
+            raise ErroLegenda(
+                "falta uma peça para traduzir legendas.",
+                "Instale com: python -m pip install -U sentencepiece faster-whisper",
+            ) from erro
+
+        pasta = caminho_do_tradutor(lingua)
+        try:
+            tradutor = (
+                ctranslate2.Translator(
+                    str(pasta / "model"), device="cpu", compute_type="int8"
+                ),
+                sentencepiece.SentencePieceProcessor(
+                    model_file=str(pasta / "sentencepiece.model")
+                ),
+            )
+        except Exception as erro:
+            raise ErroLegenda(
+                "o tradutor está com defeito.",
+                f"Apague a pasta {pasta} e tente de novo.",
+            ) from erro
+        _tradutores_abertos[lingua] = tradutor
+        return tradutor
+
+
+def traduzir_segmentos(
+    tradutor,
+    segmentos: list[Segmento],
+    ao_progredir: Callable[[float], None] | None = None,
+) -> list[Segmento]:
+    """Traduz cada trecho (do inglês), mantendo os tempos.
+
+    ao_progredir(fração) é chamado a cada lote; se ele interromper (é assim que a
+    janela cancela), a tradução para ali.
+    """
+    traduzir, pedacos = tradutor
+    traduzidos = []
+    for comeco in range(0, len(segmentos), TRECHOS_POR_LOTE):
+        if ao_progredir:
+            ao_progredir(comeco / len(segmentos))
+        lote = segmentos[comeco:comeco + TRECHOS_POR_LOTE]
+        resultados = traduzir.translate_batch(
+            [pedacos.encode(s.texto, out_type=str) for s in lote], beam_size=4
+        )
+        for segmento, resultado in zip(lote, resultados):
+            # "▁" é como o tradutor marca o espaço entre as palavras
+            texto = "".join(resultado.hypotheses[0]).replace("▁", " ").strip()
+            traduzidos.append(segmento._replace(texto=texto or segmento.texto))
+
+    return continuar_frases(segmentos, traduzidos)
+
+
+def continuar_frases(
+    originais: list[Segmento], traduzidos: list[Segmento]
+) -> list[Segmento]:
+    """Tira a maiúscula que o tradutor põe no começo de um trecho que continua a
+    frase do anterior ("...o açúcar e" / "Os ovos..." vira "os ovos...")."""
+    resultado = traduzidos[:1]
+    for anterior, original, traduzido in zip(originais, originais[1:], traduzidos[1:]):
+        texto = traduzido.texto
+        continua = (not anterior.texto.rstrip().endswith((".", "!", "?", "…", ":"))
+                    and original.texto[:1].islower())
+        if continua and texto[:1].isupper() and texto[1:2].islower():
+            texto = texto[0].lower() + texto[1:]
+        resultado.append(traduzido._replace(texto=texto))
+    return resultado
+
+
+# ──────────────────────────────────────────────────────────────────────────────────────
 # Transcrição
 # ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -415,15 +646,19 @@ def transcrever(
     audio,
     idioma: str = "auto",
     ao_progredir: Callable[[float, float], None] | None = None,
+    para_ingles: bool = False,
 ) -> tuple[list[Segmento], str, float]:
-    """Transcreve e devolve (segmentos, idioma detectado, certeza de 0 a 1).
+    """Transcreve e devolve (segmentos, idioma da fala, certeza de 0 a 1).
 
+    idioma é o da fala: "auto" ou um código do Whisper ("pt", "fr"...). Com
+    para_ingles, o próprio Whisper já escreve a legenda traduzida para o inglês.
     ao_progredir(fração, segundos transcritos) é chamado no começo de cada bloco e a
     cada trecho; se ele interromper (é assim que a janela cancela), a transcrição
     para ali.
     """
     duracao = len(audio) / AMOSTRAS_POR_SEGUNDO
-    pedida = LINGUAS[idioma]
+    pedida = LINGUAS.get(idioma, idioma)
+    tarefa = "translate" if para_ingles else "transcribe"
     detectada, certeza = None, 0.0
     cortes = pontos_de_corte(audio)
     segmentos = []
@@ -436,8 +671,8 @@ def transcrever(
         # vad_filter pula os trechos sem fala (o modelo dele vem dentro do pacote,
         # então funciona sem internet) e evita o Whisper "inventar" texto em música
         trechos, info = modelo.transcribe(
-            audio[inicio:fim], language=pedida or detectada, vad_filter=True,
-            word_timestamps=False,
+            audio[inicio:fim], language=pedida or detectada, task=tarefa,
+            vad_filter=True, word_timestamps=False,
         )
         antes = len(segmentos)
         for trecho in trechos:  # o Whisper transcreve aos poucos, conforme pedimos
@@ -455,11 +690,108 @@ def transcrever(
             detectada, certeza = info.language, info.language_probability
 
     if not segmentos:
-        raise ErroLegenda(
-            "não achei fala nesse vídeo; ele pode ser só música.",
-            "Se ele tem fala, tente o modelo mais preciso.",
-        )
+        raise sem_fala()
     return segmentos, detectada, certeza
+
+
+def sem_fala() -> ErroLegenda:
+    return ErroLegenda(
+        "não achei fala nesse vídeo; ele pode ser só música.",
+        "Se ele tem fala, tente o modelo mais preciso.",
+    )
+
+
+def detectar_idioma(
+    modelo, audio, ao_progredir: Callable[[float, float], None] | None = None
+) -> tuple[str, float]:
+    """O idioma da fala e a certeza, olhando os primeiros 30 s com fala.
+
+    Vai bloco a bloco (o mesmo corte da transcrição), e para no primeiro que tem
+    fala: num vídeo de horas, não precisa procurar fala nele inteiro.
+    """
+    import numpy
+    from faster_whisper.vad import get_speech_timestamps
+
+    trinta_segundos = 30 * AMOSTRAS_POR_SEGUNDO
+    cortes = pontos_de_corte(audio)
+    for inicio, fim in zip(cortes, cortes[1:]):
+        if ao_progredir:
+            # a barra fica no começo; a chamada serve para atender o cancelar
+            ao_progredir(0.0, inicio / AMOSTRAS_POR_SEGUNDO)
+        bloco = audio[inicio:fim]
+        falas = get_speech_timestamps(bloco)
+        if falas:
+            so_fala = numpy.concatenate([bloco[f["start"]:f["end"]] for f in falas])
+            lingua, certeza, _ = modelo.detect_language(audio=so_fala[:trinta_segundos])
+            return lingua, certeza
+    raise sem_fala()
+
+
+def conferir_idioma(
+    modelo,
+    audio,
+    idioma: str,
+    ao_progredir: Callable[[float, float], None] | None = None,
+) -> str:
+    """Se a fala parece estar em outro idioma que o escolhido, a frase do aviso.
+
+    Com o idioma errado, o Whisper "escreve no idioma escolhido" o que ouviu, e a
+    legenda sai estranha (e uma tradução pedida nem acontece, porque o programa
+    acha que a fala já está no idioma da legenda). Isso acontece quando a escolha
+    ficou de outro vídeo. "" quando está tudo certo ou o idioma é detectado sozinho.
+    """
+    escolhida = LINGUAS.get(idioma, idioma)
+    if escolhida is None:
+        return ""
+    try:
+        lingua, certeza = detectar_idioma(modelo, audio, ao_progredir)
+    except ErroLegenda:
+        return ""  # sem fala: a transcrição é que vai avisar
+    if lingua == escolhida or certeza < CERTEZA_PARA_AVISAR:
+        return ""
+    return (f"A fala parece ser em {nome_da_lingua(lingua)} ({certeza:.0%}), mas o "
+            f"idioma escolhido foi {nome_da_lingua(escolhida)}; a legenda pode ter "
+            f"saído estranha.")
+
+
+def legendar_audio(
+    modelo,
+    audio,
+    idioma: str = "auto",
+    traducao: str = "",
+    tradutor=None,
+    ao_transcrever: Callable[[float, float], None] | None = None,
+    ao_traduzir: Callable[[float], None] | None = None,
+) -> tuple[list[Segmento], str, float, str]:
+    """Transcreve e, se pedido, traduz.
+
+    Devolve (segmentos, idioma da fala, certeza, idioma da legenda). O tradutor
+    (de abrir_tradutor) só é preciso quando precisa_de_tradutor(traducao) diz que sim.
+
+    Os caminhos, conforme o idioma da legenda:
+      - igual ao da fala (ou sem tradução): só transcreve;
+      - inglês: o Whisper transcreve já traduzindo;
+      - outro: o Whisper leva para o inglês (se a fala já não for) e o tradutor
+        passa do inglês para o idioma pedido.
+    """
+    alvo = TRADUCOES[traducao]
+    falada, certeza = LINGUAS.get(idioma, idioma), None
+    # para escolher o caminho, o idioma da fala precisa ser conhecido antes
+    if alvo and falada is None:
+        falada, certeza = detectar_idioma(modelo, audio, ao_transcrever)
+
+    if not alvo or alvo == falada:
+        segmentos, lingua, certeza_whisper = transcrever(
+            modelo, audio, falada or "auto", ao_transcrever
+        )
+        return segmentos, lingua, certeza or certeza_whisper, lingua
+
+    segmentos, _, certeza_whisper = transcrever(
+        modelo, audio, falada, ao_transcrever, para_ingles=falada != "en"
+    )
+    if alvo != "en":
+        segmentos = traduzir_segmentos(tradutor, segmentos, ao_traduzir)
+    return segmentos, falada, certeza or certeza_whisper, alvo
 
 
 def pontos_de_corte(audio) -> list[int]:
@@ -499,7 +831,8 @@ def maior_pausa(trecho) -> int | None:
         return None
     limites = [0] + [x for fala in falas for x in (fala["start"], fala["end"])]
     limites.append(len(trecho))
-    pausas = list(zip(limites[::2], limites[1::2]))  # (fim de uma fala, começo da outra)
+    # pares (fim de uma fala, começo da seguinte)
+    pausas = list(zip(limites[::2], limites[1::2]))
     inicio, fim = max(pausas, key=lambda p: p[1] - p[0])
     if fim - inicio < AMOSTRAS_POR_SEGUNDO // 5:
         return None
@@ -607,29 +940,30 @@ def explicar(erro: ErroLegenda) -> str:
     return f"{erro} {erro.dica}".strip()
 
 
-def preparar_modelo(nome: str) -> object | None:
-    """Abre o modelo no terminal, avisando e mostrando o download na primeira vez."""
-    if not modelo_pronto(nome):
-        print(f"Na primeira vez, o modelo de transcrição precisa ser baixado "
-              f"({tamanho(MODELOS[nome].tamanho_mb * 1024 * 1024)}). "
-              f"Isso acontece uma vez só.")
+def preparar(abrir: Callable, pronto: bool, nome: str, tamanho_mb: int):
+    """Abre o modelo ou o tradutor no terminal, mostrando o download na primeira
+    vez. None se deu erro."""
+    if not pronto:
+        print(f"Na primeira vez, o {nome} precisa ser baixado "
+              f"({tamanho(tamanho_mb * 1024 * 1024)}). Isso acontece uma vez só.")
     linha = LinhaDeProgresso()
 
     def mostrar(lidos: int, total: int) -> None:
-        linha.mostrar(f"  Baixando o modelo: {tamanho(lidos)} de {tamanho(total)}")
+        linha.mostrar(f"  Baixando o {nome}: {tamanho(lidos)} de {tamanho(total)}")
 
     try:
-        modelo = abrir_modelo(nome, mostrar)
+        aberto = abrir(mostrar)
     except ErroLegenda as erro:
         linha.fechar()
         print(f"Erro: {explicar(erro)}", file=sys.stderr)
         return None
     linha.fechar()
-    return modelo
+    return aberto
 
 
 def legendar_um(
-    ffmpeg: str, modelo, video: Path, destino: Path, idioma: str, embutir: bool
+    ffmpeg: str, modelo, video: Path, destino: Path, idioma: str, embutir: bool,
+    traducao: str = "", tradutor=None,
 ) -> bool:
     """Legenda um vídeo no terminal. False se deu erro."""
     linha = LinhaDeProgresso()
@@ -642,20 +976,30 @@ def legendar_um(
             relogio = f"{minutos:02d}:{segundos:02d}"
             linha.mostrar(f"  Transcrevendo: {fracao:6.1%}  ({relogio})")
 
+        def mostrar_traducao(fracao: float) -> None:
+            linha.mostrar(f"  Traduzindo: {fracao:6.1%}")
+
         linha.mostrar("  Transcrevendo:   0.0%")
-        segmentos, lingua, certeza = transcrever(modelo, audio, idioma, mostrar)
-        linha.mostrar("  Transcrevendo: 100.0%")
+        aviso = conferir_idioma(modelo, audio, idioma)
+        segmentos, lingua, certeza, legenda = legendar_audio(
+            modelo, audio, idioma, traducao, tradutor, mostrar, mostrar_traducao
+        )
+        linha.mostrar("  Pronto: 100.0%")
         linha.fechar()
 
         if idioma == "auto":
             print(f"  Idioma detectado: {nome_da_lingua(lingua)} ({certeza:.0%})")
+        if legenda != lingua:
+            print(f"  Legenda traduzida para o {nome_da_lingua(legenda)}")
+        if aviso:
+            print(f"  Atenção: {aviso} Para detectar sozinho, use -l auto.")
         escrever_srt(segmentos, destino)
         print(f"  Salvo em: {destino}")
 
         if embutir:
             alvo = nome_livre(destino_embutido(video))
             print("  Embutindo a legenda no vídeo...")
-            embutir_no_video(ffmpeg, video, destino, alvo, lingua)
+            embutir_no_video(ffmpeg, video, destino, alvo, legenda)
             print(f"  Salvo em: {alvo}")
 
     except ErroLegenda as erro:
@@ -692,6 +1036,11 @@ def ler_argumentos() -> argparse.Namespace:
         help="idioma da fala (padrão: auto, detecta sozinho)",
     )
     parser.add_argument(
+        "-t", "--traduzir", choices=[c for c in TRADUCOES if c], default="",
+        help="a legenda sai traduzida para esse idioma (pt e es baixam um tradutor "
+             "na primeira vez; en não baixa nada)",
+    )
+    parser.add_argument(
         "--embutir", action="store_true",
         help="também cria uma cópia do vídeo com a legenda dentro (MP4, MOV, MKV)",
     )
@@ -724,7 +1073,8 @@ def main() -> int:
         return 1
 
     legendados = pulados = 0
-    modelo = None
+    modelo = tradutor = None
+    traduz = precisa_de_tradutor(args.traduzir, args.idioma)
 
     try:
         for numero, video in enumerate(videos, 1):
@@ -738,11 +1088,24 @@ def main() -> int:
 
             # só carrega o modelo quando aparece o primeiro vídeo a legendar
             if modelo is None:
-                modelo = preparar_modelo(args.modelo)
+                modelo = preparar(
+                    lambda mostrar: abrir_modelo(args.modelo, mostrar),
+                    modelo_pronto(args.modelo), "modelo de transcrição",
+                    MODELOS[args.modelo].tamanho_mb,
+                )
                 if modelo is None:
                     return 1
+            if traduz and tradutor is None:
+                tradutor = preparar(
+                    lambda mostrar: abrir_tradutor(args.traduzir, mostrar),
+                    tradutor_pronto(args.traduzir), "tradutor",
+                    TRADUTORES[args.traduzir].tamanho_mb,
+                )
+                if tradutor is None:
+                    return 1
 
-            if legendar_um(ffmpeg, modelo, video, destino, args.idioma, args.embutir):
+            if legendar_um(ffmpeg, modelo, video, destino, args.idioma, args.embutir,
+                           args.traduzir, tradutor):
                 legendados += 1
             else:
                 falhas += 1

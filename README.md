@@ -89,6 +89,9 @@ Na aba **Legendar vídeo**, a fala do vídeo vira legenda:
 - **Precisão**: **Rápida** serve para a maioria dos vídeos. **Mais precisa** erra
   menos, mas demora mais ou menos o dobro.
 - **Idioma da fala**: o programa detecta sozinho. Escolha o idioma só se ele errar.
+- **Legenda em**: para a legenda sair **traduzida**. Um vídeo falado em inglês pode
+  ganhar legenda em português, por exemplo. Veja
+  [Legendas traduzidas](#legendas-traduzidas).
 - **Embutir no vídeo**: cria também uma cópia do vídeo com a legenda dentro, como
   `viagem (legendado).mp4`, sem perder qualidade. Funciona com MP4, MOV e MKV.
 - Se já existir uma legenda com esse nome, a nova ganha um número, como
@@ -102,6 +105,27 @@ Na primeira vez, o programa baixa o **modelo de transcrição**: 464 MB na Rápi
 seu computador, sem internet e sem conta. Num computador comum, a Rápida leva menos
 que a duração do vídeo, e a Mais precisa, mais ou menos a duração. Enquanto
 transcreve, ele usa cerca de 1 GB de memória.
+
+#### Legendas traduzidas
+
+Em **Legenda em**, escolha o idioma em que a legenda deve sair, se for diferente
+da fala:
+
+| Legenda em     | Como é feita                                   | Baixa na 1ª vez |
+| -------------- | ---------------------------------------------- | --------------- |
+| Idioma da fala | sem tradução (o padrão)                        | nada            |
+| Inglês         | o próprio Whisper traduz enquanto transcreve   | nada            |
+| Português      | o Whisper transcreve e um tradutor traduz      | 63 MB           |
+| Espanhol       | o Whisper transcreve e um tradutor traduz      | 83 MB           |
+
+Funciona com fala em qualquer idioma que o Whisper entende: um vídeo em francês
+também ganha legenda em português. Deixe o **Idioma da fala** em "Detectar
+sozinho": se ele estiver fixo em português e o vídeo for em inglês, o Whisper
+escreve em português o que ouviu, sem passar pelo tradutor, e a legenda sai ruim. O
+programa avisa quando percebe isso. A tradução é feita no computador, sem internet
+depois do download, e leva poucos segundos. Ela é boa para entender o vídeo, mas
+às vezes sai uma frase "dura", como acontece com qualquer tradutor automático
+("like and subscribe" pode virar "gostar e assinar").
 
 No botão de ajustes, no alto da janela, ficam as **configurações**: a pasta dos
 downloads e o **login do navegador**, para vídeos que pedem conta.
@@ -166,6 +190,8 @@ Antes de publicar uma versão, abra o `Baixador.exe` extraído do zip e confira:
 - [ ] um link do YouTube baixa em vídeo e em MP3;
 - [ ] um vídeo arrastado na aba **Converter em áudio** vira MP3;
 - [ ] um vídeo com fala em português, na aba **Legendar vídeo**, ganha o `.srt`;
+- [ ] com **Legenda em** Português, um vídeo falado em inglês ganha o `.srt` em
+  português;
 - [ ] um vídeo só com música termina com a mensagem de que não achou fala;
 - [ ] cancelar durante a transcrição para em até uns 30 s e não deixa `.srt` pela
   metade;
@@ -322,6 +348,7 @@ A legenda é salva ao lado do vídeo, com o mesmo nome: `meu video.mp4` ganha
 | legendar uma pasta inteira        | `python legendar.py videos_baixados`            |
 | usar o modelo mais preciso        | `python legendar.py "video.mp4" -m medium`      |
 | dizer o idioma da fala            | `python legendar.py "video.mp4" -l pt`          |
+| legenda traduzida para português  | `python legendar.py "video.mp4" -t pt`          |
 | também embutir a legenda no vídeo | `python legendar.py "video.mp4" --embutir`      |
 | refazer uma legenda que já existe | `python legendar.py "video.mp4" --sobrescrever` |
 
@@ -335,6 +362,10 @@ fica em `%LOCALAPPDATA%\Baixador\modelos`, a mesma pasta que o programa com jane
 usa: quem já baixou por um não baixa de novo pelo outro.
 
 **Idioma (`-l`).** Aceita `auto` (padrão, detecta sozinho), `pt`, `en` e `es`.
+
+**Tradução (`-t`).** A legenda sai no idioma pedido: `pt`, `en` ou `es`, do mesmo
+jeito da [aba de legendas](#legendas-traduzidas). Com `pt` e `es`, o tradutor é
+baixado na primeira vez para a mesma pasta dos modelos.
 
 **Embutir (`--embutir`).** Cria `video (legendado).mp4` com a legenda como faixa
 que dá para ligar e desligar no player, sem recodificar o vídeo. Funciona com MP4,
@@ -367,8 +398,9 @@ Para salvar em outro lugar, use `-o "caminho da pasta"` em qualquer um deles.
 
 As **legendas** são a exceção: tanto o programa com janela quanto o `legendar.py`
 salvam o `.srt` ao lado do vídeo, porque os players só acham a legenda sozinhos
-assim. O **modelo de transcrição** fica em `%LOCALAPPDATA%\Baixador\modelos`; para
-liberar o espaço, é só apagar essa pasta (ele é baixado de novo se precisar).
+assim. O **modelo de transcrição** e os **tradutores** ficam em
+`%LOCALAPPDATA%\Baixador\modelos`; para liberar o espaço, é só apagar essa pasta
+(eles são baixados de novo se precisar).
 
 ## Problemas comuns
 
@@ -420,6 +452,18 @@ precisão **Mais precisa**.
 processador inteiro e cerca de 1 GB de memória. Na precisão **Rápida**, leva menos
 que a duração do vídeo; a **Mais precisa** leva mais ou menos o dobro disso. Feche
 outros programas pesados enquanto ela roda.
+
+**A legenda traduzida ficou estranha.** Primeiro confira se a transcrição está
+certa: escolha "Idioma da fala" em **Legenda em** e veja o `.srt`. Se ela já tiver
+erros, use a precisão **Mais precisa**, que melhora as duas etapas. Se só a tradução
+estiver estranha, é o limite do tradutor automático.
+
+## Créditos
+
+As legendas usam o [faster-whisper](https://github.com/SYSTRAN/faster-whisper) e os
+tradutores do [Argos Translate](https://github.com/argosopentech/argos-translate).
+O tradutor de inglês para português é o OPUS-MT, de Jörg Tiedemann e Santhosh
+Thottingal (Universidade de Helsinque), sob a licença CC-BY 4.0.
 
 ## Uso responsável
 

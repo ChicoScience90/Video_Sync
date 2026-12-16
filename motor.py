@@ -57,6 +57,7 @@ FINAIS = (CONCLUIDO, ERRO, CANCELADO)
 CAMPOS_DO_PEDIDO = (
     "url", "tipo", "pasta", "qualidade", "trecho", "playlist", "formato_gif",
     "video_local", "formato_audio", "idioma", "embutir", "modelo_whisper",
+    "traducao",
 )
 
 # tipos de tarefa que trabalham com um vídeo do computador, e não com um link
@@ -234,6 +235,7 @@ class Tarefa:
     idioma: str = "auto"                       # da fala, para legendar
     embutir: bool = False                      # legenda também dentro do vídeo
     modelo_whisper: str = "small"              # "small" ou "medium"
+    traducao: str = ""                         # idioma da legenda ("" = o da fala)
 
     # o andamento (o que a janela mostra)
     estado: str = NA_FILA
@@ -268,6 +270,8 @@ class Tarefa:
             texto = "Legendas embutidas no vídeo" if self.embutir else "Legendas (SRT)"
             if self.idioma != "auto":
                 texto += f" · {legendar.nome_da_lingua(self.idioma)}"
+            if self.traducao:
+                texto += f" · em {legendar.nome_da_lingua(self.traducao)}"
             if self.modelo_whisper != "small":
                 texto += " · mais precisa"
             return texto
@@ -856,6 +860,14 @@ class Motor:
                             f"{tamanho(lidos)} de {tamanho(total)}",
                 )
 
+        def ao_baixar_tradutor(lidos: int, total: int) -> None:
+            if pode_desenhar():
+                self.mudar(
+                    tarefa, estado=BAIXANDO, progresso=lidos / total,
+                    detalhe=f"Baixando o tradutor (uma vez só): "
+                            f"{tamanho(lidos)} de {tamanho(total)}",
+                )
+
         nome = tarefa.modelo_whisper
         detalhe = ("Carregando o modelo de legendas..." if legendar.modelo_pronto(nome)
                    else "Preparando o download do modelo de legendas...")
@@ -864,6 +876,17 @@ class Motor:
             modelo = legendar.abrir_modelo(nome, ao_baixar_modelo)
             if tarefa.cancelar:
                 raise Cancelado
+
+            # o tradutor (só para legenda em português ou espanhol; o inglês é o
+            # próprio Whisper que faz), baixado antes de transcrever: se faltar
+            # internet, o erro aparece logo, e não depois de minutos transcrevendo
+            tradutor = None
+            if legendar.precisa_de_tradutor(tarefa.traducao, tarefa.idioma):
+                if not legendar.tradutor_pronto(tarefa.traducao):
+                    self.mudar(tarefa, detalhe="Preparando o download do tradutor...")
+                tradutor = legendar.abrir_tradutor(tarefa.traducao, ao_baixar_tradutor)
+                if tarefa.cancelar:
+                    raise Cancelado
 
             # 2. o áudio e a transcrição
             self.mudar(tarefa, estado=CONVERTENDO, progresso=None,
@@ -883,8 +906,26 @@ class Motor:
                     detalhe += f" · faltam {formatar_tempo(round(faltam))}"
                 self.mudar(tarefa, progresso=fracao, detalhe=detalhe)
 
-            segmentos, lingua, certeza = legendar.transcrever(
-                modelo, audio, tarefa.idioma, ao_transcrever
+            def ao_traduzir(fracao: float) -> None:
+                if tarefa.cancelar:
+                    raise Cancelado
+                self.mudar(tarefa, progresso=fracao, detalhe=(
+                    f"Traduzindo para o {legendar.nome_da_lingua(tarefa.traducao)}"
+                ))
+
+            # com o idioma da fala escolhido à mão, confere se ele bate com o que se
+            # ouve (a escolha pode ter ficado de outro vídeo)
+            aviso = legendar.conferir_idioma(modelo, audio, tarefa.idioma,
+                                             ao_transcrever)
+            if aviso:
+                self.mudar(tarefa, avisos=[
+                    *tarefa.avisos,
+                    f'{aviso} Escolha "Detectar sozinho" em "Idioma da fala".',
+                ])
+
+            segmentos, lingua, certeza, legenda = legendar.legendar_audio(
+                modelo, audio, tarefa.idioma, tarefa.traducao, tradutor,
+                ao_transcrever, ao_traduzir,
             )
             del audio  # pode ter centenas de MB
 
@@ -899,6 +940,8 @@ class Motor:
         idioma = legendar.nome_da_lingua(lingua)
         if tarefa.idioma == "auto":
             idioma += f" ({certeza:.0%})"
+        if legenda != lingua:  # "inglês (100%) → português"
+            idioma += f" → {legendar.nome_da_lingua(legenda)}"
         registro.info("[%s] Idioma: %s; %s trechos", tarefa.id, idioma, len(segmentos))
         arquivos = [str(destino)]
 
@@ -908,7 +951,8 @@ class Motor:
                        detalhe="Embutindo a legenda no vídeo...")
             try:
                 alvo = nome_livre(legendar.destino_embutido(video))
-                legendar.embutir_no_video(self.ffmpeg, video, destino, alvo, lingua)
+                # a faixa leva o idioma do texto (o traduzido, se houve tradução)
+                legendar.embutir_no_video(self.ffmpeg, video, destino, alvo, legenda)
                 arquivos.append(str(alvo))
             except legendar.ErroLegenda as erro:
                 self.mudar(tarefa, avisos=[*tarefa.avisos, f"{erro} {erro.dica}"])

@@ -250,6 +250,7 @@ def config_padrao() -> dict:
         "idioma_legenda":   "auto",
         "modelo_legenda":   "small",
         "embutir_legenda":  False,
+        "traducao_legenda": "",       # "" = a legenda sai no idioma da fala
     }
 
 
@@ -275,6 +276,8 @@ def ler_config() -> dict:
         config["idioma_legenda"] = "auto"
     if config["modelo_legenda"] not in legendar.MODELOS:
         config["modelo_legenda"] = "small"
+    if config["traducao_legenda"] not in legendar.TRADUCOES:
+        config["traducao_legenda"] = ""
     return config
 
 
@@ -321,6 +324,11 @@ class Api:
             # para a tela dizer "baixa 464 MB" só enquanto o modelo não foi baixado
             "modelos_legenda": {
                 nome: legendar.estado_do_modelo(nome) for nome in legendar.MODELOS
+            },
+            # idem para os tradutores ("baixa 63 MB" na opção da tradução)
+            "tradutores": {
+                lingua: legendar.estado_do_tradutor(lingua)
+                for lingua in legendar.TRADUTORES
             },
         }
 
@@ -439,6 +447,7 @@ class Api:
                 "idioma":         config["idioma_legenda"],
                 "modelo_whisper": config["modelo_legenda"],
                 "embutir":        config["embutir_legenda"],
+                "traducao":       config["traducao_legenda"],
             }
         else:
             pedido = {"tipo": "converter", "formato_audio": config["formato_audio"]}
@@ -533,13 +542,14 @@ class Api:
     def salvar_preferencias(self, preferencias: dict) -> None:
         """Lembra as últimas escolhas (tipo, qualidade, formatos, navegador...)."""
         valores_aceitos = {
-            "tipo":           {"video", "audio"},
-            "qualidade":      QUALIDADES,
-            "formato_gif":    {"gif", "mp4"},
-            "formato_audio":  set(extrair_audio.FORMATOS),
-            "navegador":      {"", *NAVEGADORES},
-            "idioma_legenda": set(legendar.LINGUAS),
-            "modelo_legenda": set(legendar.MODELOS),
+            "tipo":             {"video", "audio"},
+            "qualidade":        QUALIDADES,
+            "formato_gif":      {"gif", "mp4"},
+            "formato_audio":    set(extrair_audio.FORMATOS),
+            "navegador":        {"", *NAVEGADORES},
+            "idioma_legenda":   set(legendar.LINGUAS),
+            "modelo_legenda":   set(legendar.MODELOS),
+            "traducao_legenda": set(legendar.TRADUCOES),
         }
         for chave, aceitos in valores_aceitos.items():
             valor = preferencias.get(chave)

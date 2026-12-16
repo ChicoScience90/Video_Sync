@@ -20,6 +20,17 @@ def tarefa_de_legenda(**campos) -> motor.Tarefa:
     return motor.Tarefa(**{**pedido, **campos})
 
 
+def sem_traducao(transcrever):
+    """Um legendar_audio de mentira que só transcreve (a legenda sai no idioma da
+    fala), a partir de um transcrever(modelo, audio, idioma, ao_progredir)."""
+    def legendar_audio(modelo, audio, idioma, traducao, tradutor, ao_transcrever,
+                       ao_traduzir):
+        segmentos, lingua, certeza = transcrever(modelo, audio, idioma, ao_transcrever)
+        return segmentos, lingua, certeza, lingua
+
+    return legendar_audio
+
+
 # ──────────────────────────────────────────────────────────────────────────────────────
 # Tarefa
 # ──────────────────────────────────────────────────────────────────────────────────────
@@ -31,6 +42,7 @@ class TestTarefa(unittest.TestCase):
             ({"embutir": True}, "Legendas embutidas no vídeo"),
             ({"idioma": "pt"}, "Legendas (SRT) · português"),
             ({"modelo_whisper": "medium"}, "Legendas (SRT) · mais precisa"),
+            ({"traducao": "pt"}, "Legendas (SRT) · em português"),
         ]
         for campos, esperado in casos:
             with self.subTest(campos=campos):
@@ -44,7 +56,7 @@ class TestTarefa(unittest.TestCase):
         self.assertEqual(janela["url"], "C:/videos/viagem.mp4")
 
     def test_tentar_de_novo_guarda_as_opcoes(self):
-        for campo in ("idioma", "embutir", "modelo_whisper"):
+        for campo in ("idioma", "embutir", "modelo_whisper", "traducao"):
             self.assertIn(campo, motor.CAMPOS_DO_PEDIDO)
 
 
@@ -80,9 +92,53 @@ class TestMotorLegendar(unittest.TestCase):
 
     def legendar(self, transcrever, **campos):
         tarefa = tarefa_de_legenda(video_local=str(self.video), **campos)
-        with mock.patch.object(legendar, "transcrever", transcrever):
+        with mock.patch.object(legendar, "legendar_audio", sem_traducao(transcrever)):
             self.motor._legendar(tarefa)
         return tarefa
+
+    def test_traducao_baixa_o_tradutor_e_mostra_os_idiomas(self):
+        pedidos = []
+
+        def legendar_audio(modelo, audio, idioma, traducao, tradutor, *chamadas):
+            pedidos.append((traducao, tradutor))
+            chamadas[1](0.5)  # o andamento da tradução
+            return [Segmento(0, 1, "Olá.")], "en", 1.0, "pt"
+
+        tarefa = tarefa_de_legenda(video_local=str(self.video), traducao="pt",
+                                   embutir=True)
+        with mock.patch.object(legendar, "legendar_audio", legendar_audio), \
+                mock.patch.object(legendar, "tradutor_pronto", return_value=True), \
+                mock.patch.object(legendar, "abrir_tradutor",
+                                  return_value="tradutor") as abrir, \
+                mock.patch.object(legendar, "embutir_no_video") as embutir:
+            self.motor._legendar(tarefa)
+        self.assertEqual(tarefa.estado, motor.CONCLUIDO)
+        self.assertEqual(pedidos, [("pt", "tradutor")])
+        self.assertEqual(abrir.call_args.args[0], "pt")
+        self.assertEqual(tarefa.detalhe, "inglês (100%) → português")
+        # a faixa embutida leva o idioma do texto, que é o traduzido
+        self.assertEqual(embutir.call_args.args[-1], "pt")
+
+    def test_idioma_escolhido_errado_vira_aviso(self):
+        tarefa = tarefa_de_legenda(video_local=str(self.video), idioma="pt")
+        with mock.patch.object(legendar, "conferir_idioma",
+                               return_value="A fala parece ser em inglês."), \
+                mock.patch.object(legendar, "legendar_audio",
+                                  sem_traducao(lambda *a: ([Segmento(0, 1, "Oi.")],
+                                                           "pt", 1.0))):
+            self.motor._legendar(tarefa)
+        self.assertEqual(tarefa.estado, motor.CONCLUIDO)  # a legenda sai mesmo assim
+        self.assertEqual(len(tarefa.avisos), 1)
+        self.assertIn("Detectar sozinho", tarefa.avisos[0])
+
+    def test_legenda_em_ingles_nao_baixa_tradutor(self):
+        tarefa = tarefa_de_legenda(video_local=str(self.video), traducao="en")
+        with mock.patch.object(legendar, "legendar_audio",
+                               lambda *a: ([Segmento(0, 1, "Hi.")], "pt", 0.9, "en")), \
+                mock.patch.object(legendar, "abrir_tradutor") as abrir:
+            self.motor._legendar(tarefa)
+        self.assertEqual(tarefa.estado, motor.CONCLUIDO)
+        abrir.assert_not_called()
 
     def test_sucesso_salva_o_srt_ao_lado_do_video(self):
         def transcrever(modelo, audio, idioma, ao_progredir):
@@ -119,7 +175,7 @@ class TestMotorLegendar(unittest.TestCase):
             return [Segmento(0, 1, "Nunca chega aqui.")], "pt", 0.9
 
         tarefa = tarefa_de_legenda(video_local=str(self.video))
-        with mock.patch.object(legendar, "transcrever", transcrever):
+        with mock.patch.object(legendar, "legendar_audio", sem_traducao(transcrever)):
             self.motor._legendar(tarefa)
         self.assertEqual(tarefa.estado, motor.CANCELADO)
         self.assertEqual(list(self.pasta.glob("*.srt")), [])
@@ -166,17 +222,19 @@ class TestConfig(ComConfigTemporaria):
 
     def test_aceita_valores_certos(self):
         self.gravar({"idioma_legenda": "es", "modelo_legenda": "medium",
-                     "embutir_legenda": True})
+                     "embutir_legenda": True, "traducao_legenda": "pt"})
         config = baixador.ler_config()
         self.assertEqual(config["idioma_legenda"], "es")
+        self.assertEqual(config["traducao_legenda"], "pt")
         self.assertEqual(config["modelo_legenda"], "medium")
         self.assertIs(config["embutir_legenda"], True)
 
     def test_recusa_valores_errados(self):
         self.gravar({"idioma_legenda": "klingon", "modelo_legenda": "large",
-                     "embutir_legenda": "sim", "pasta": 42})
+                     "embutir_legenda": "sim", "pasta": 42, "traducao_legenda": "fr"})
         config = baixador.ler_config()
         self.assertEqual(config["idioma_legenda"], "auto")
+        self.assertEqual(config["traducao_legenda"], "")
         self.assertEqual(config["modelo_legenda"], "small")
         self.assertIs(config["embutir_legenda"], False)
         self.assertIsInstance(config["pasta"], str)
@@ -220,11 +278,13 @@ class TestApi(ComConfigTemporaria):
                          ["converter", "legendar", "legendar"])
 
     def test_legenda_usa_as_preferencias(self):
-        self.api.salvar_preferencias({"idioma_legenda": "en", "embutir_legenda": True})
+        self.api.salvar_preferencias({"idioma_legenda": "en", "embutir_legenda": True,
+                                      "traducao_legenda": "pt"})
         self.api.definir_aba("legenda")
         self.api._adicionar_locais([str(self.video)])
         pedido = self.motor.pedidos[-1]
         self.assertEqual(pedido["idioma"], "en")
+        self.assertEqual(pedido["traducao"], "pt")
         self.assertIs(pedido["embutir"], True)
         self.assertEqual(pedido["modelo_whisper"], "small")
 

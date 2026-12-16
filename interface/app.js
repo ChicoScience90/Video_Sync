@@ -65,6 +65,7 @@ async function iniciar() {
   $("#formato-audio").value = config.formato_audio;
   preencherModelos(config.modelos_legenda, config.modelo_legenda);
   $("#idioma-legenda").value = config.idioma_legenda;
+  preencherTraducoes(config.tradutores, config.traducao_legenda);
   $("#embutir-legenda").checked = config.embutir_legenda;
   $("#pasta").textContent = config.pasta;
   $("#pasta").title = config.pasta;
@@ -131,6 +132,7 @@ function ligarEventos() {
   $("#formato-audio").addEventListener("change", salvarPreferencias);
   $("#modelo-legenda").addEventListener("change", salvarPreferencias);
   $("#idioma-legenda").addEventListener("change", salvarPreferencias);
+  $("#traducao-legenda").addEventListener("change", salvarPreferencias);
   $("#embutir-legenda").addEventListener("change", salvarPreferencias);
 
   // lista de downloads
@@ -339,6 +341,7 @@ function salvarPreferencias() {
     navegador: $("#navegador").value,
     modelo_legenda: $("#modelo-legenda").value,
     idioma_legenda: $("#idioma-legenda").value,
+    traducao_legenda: $("#traducao-legenda").value,
     embutir_legenda: $("#embutir-legenda").checked,
   });
 }
@@ -395,19 +398,32 @@ function avisarLegendas(quantidade) {
 /** As opções de precisão, dizendo quanto baixa enquanto o modelo não foi baixado. */
 function preencherModelos(modelos, escolhido) {
   const nomes = { small: "Rápida", medium: "Mais precisa (mais lenta)" };
-  const opcoes = Object.entries(modelos).map(([valor, modelo]) => {
-    let texto = nomes[valor] || valor;
-    if (!modelo.pronto) {
-      // MB "do Windows", como a barra de download: 1 GB = 1024 MB
-      const tamanho = modelo.tamanho_mb >= 1000
-        ? `${(modelo.tamanho_mb / 1024).toFixed(1).replace(".", ",")} GB`
-        : `${modelo.tamanho_mb} MB`;
-      texto += ` · baixa ${tamanho}`;
-    }
-    return new Option(texto, valor);
-  });
+  const opcoes = Object.entries(modelos).map(([valor, modelo]) =>
+    new Option((nomes[valor] || valor) + quantoBaixa(modelo), valor));
   $("#modelo-legenda").replaceChildren(...opcoes);
   $("#modelo-legenda").value = escolhido;
+}
+
+/** As opções de tradução; português e espanhol baixam um tradutor na primeira vez
+    (o inglês é o próprio Whisper que faz). */
+function preencherTraducoes(tradutores, escolhida) {
+  const nomes = { "": "Idioma da fala", pt: "Português", en: "Inglês", es: "Espanhol" };
+  const opcoes = Object.entries(nomes).map(([valor, nome]) => {
+    const tradutor = tradutores[valor];  // o inglês e o "Idioma da fala" não têm
+    return new Option(nome + (tradutor ? quantoBaixa(tradutor) : ""), valor);
+  });
+  $("#traducao-legenda").replaceChildren(...opcoes);
+  $("#traducao-legenda").value = escolhida;
+}
+
+/** " · baixa 464 MB" enquanto não foi baixado; nada depois. */
+function quantoBaixa({ pronto, tamanho_mb }) {
+  if (pronto) return "";
+  // MB "do Windows", como a barra de download: 1 GB = 1024 MB
+  const tamanho = tamanho_mb >= 1000
+    ? `${(tamanho_mb / 1024).toFixed(1).replace(".", ",")} GB`
+    : `${tamanho_mb} MB`;
+  return ` · baixa ${tamanho}`;
 }
 
 function temArquivos(e) {

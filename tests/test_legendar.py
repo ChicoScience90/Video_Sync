@@ -218,6 +218,194 @@ class TestTranscrever(unittest.TestCase):
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────
+# Tradução
+# ──────────────────────────────────────────────────────────────────────────────────────
+
+class TradutorDeMentira:
+    """Faz de conta que é o par (ctranslate2.Translator, SentencePieceProcessor):
+    "traduz" pondo o texto em maiúsculas, com o "▁" no lugar dos espaços."""
+
+    def __init__(self):
+        self.lotes = []
+
+    def encode(self, texto, out_type=str):
+        return texto.split()
+
+    def translate_batch(self, lote, beam_size=1):
+        self.lotes.append(len(lote))
+        return [SimpleNamespace(hypotheses=[["▁" + "▁".join(p).upper()]])
+                for p in lote]
+
+
+class TestTraduzirSegmentos(unittest.TestCase):
+    def test_traduz_mantendo_os_tempos(self):
+        falso = TradutorDeMentira()
+        segmentos = [Segmento(0, 2, "Hello there."), Segmento(2, 4, "Bye.")]
+        traduzidos = legendar.traduzir_segmentos((falso, falso), segmentos)
+        self.assertEqual(traduzidos, [Segmento(0, 2, "HELLO THERE."),
+                                      Segmento(2, 4, "BYE.")])
+
+    def test_traduz_em_lotes_e_avisa_o_progresso(self):
+        falso = TradutorDeMentira()
+        segmentos = [Segmento(i, i + 1, f"Frase {i}.") for i in range(40)]
+        progresso = []
+        legendar.traduzir_segmentos((falso, falso), segmentos, progresso.append)
+        self.assertEqual(falso.lotes, [16, 16, 8])
+        self.assertEqual(progresso, [0.0, 0.4, 0.8])
+
+    def test_cancelar_para_a_traducao(self):
+        class Cancelado(Exception):
+            pass
+
+        def cancelar(fracao):
+            raise Cancelado
+
+        falso = TradutorDeMentira()
+        with self.assertRaises(Cancelado):
+            legendar.traduzir_segmentos((falso, falso), [Segmento(0, 1, "Oi.")],
+                                        cancelar)
+        self.assertEqual(falso.lotes, [])
+
+    def test_trecho_que_continua_a_frase_fica_sem_maiuscula(self):
+        originais = [Segmento(0, 1, "You mix the flour and"),
+                     Segmento(1, 2, "the eggs, then bake."),
+                     Segmento(2, 3, "Done.")]
+        traduzidos = [Segmento(0, 1, "Misture a farinha e"),
+                      Segmento(1, 2, "Os ovos, e asse."),
+                      Segmento(2, 3, "Pronto.")]
+        textos = [s.texto for s in legendar.continuar_frases(originais, traduzidos)]
+        self.assertEqual(textos, ["Misture a farinha e", "os ovos, e asse.",
+                                  "Pronto."])
+
+
+class TestLegendarAudio(unittest.TestCase):
+    """Qual caminho é seguido conforme o idioma da fala e o da legenda."""
+
+    def rodar(self, idioma, traducao, falada="en"):
+        modelo = ModeloDeMentira([(0, 1, "hello")])
+        pedidos = []
+        original = modelo.transcribe
+
+        def transcribe(audio, language=None, task="transcribe", **opcoes):
+            pedidos.append((language, task))
+            return original(audio, language=language)
+
+        modelo.transcribe = transcribe
+        falso = TradutorDeMentira()
+        with mock.patch.object(legendar, "detectar_idioma",
+                               return_value=(falada, 0.95)) as detectar:
+            resultado = legendar.legendar_audio(
+                modelo, silencio(1), idioma, traducao, (falso, falso)
+            )
+        return resultado, pedidos, detectar.called, bool(falso.lotes)
+
+    def test_sem_traducao_so_transcreve(self):
+        (_, lingua, _, legenda), pedidos, detectou, traduziu = self.rodar("auto", "")
+        self.assertEqual(pedidos, [(None, "transcribe")])
+        self.assertFalse(detectou or traduziu)
+        self.assertEqual(legenda, lingua)
+
+    def test_ingles_para_portugues_usa_o_tradutor(self):
+        (segmentos, lingua, certeza, legenda), pedidos, detectou, traduziu = \
+            self.rodar("auto", "pt", falada="en")
+        self.assertTrue(detectou)  # o idioma é descoberto antes, para escolher
+        self.assertEqual(pedidos, [("en", "transcribe")])
+        self.assertTrue(traduziu)
+        self.assertEqual((lingua, certeza, legenda), ("en", 0.95, "pt"))
+        self.assertEqual(segmentos[0].texto, "HELLO")
+
+    def test_qualquer_lingua_para_ingles_e_o_whisper_que_traduz(self):
+        _, pedidos, detectou, traduziu = self.rodar("pt", "en")
+        self.assertFalse(detectou)  # o idioma da fala foi informado
+        self.assertEqual(pedidos, [("pt", "translate")])
+        self.assertFalse(traduziu)
+
+    def test_espanhol_para_portugues_passa_pelo_ingles(self):
+        _, pedidos, _, traduziu = self.rodar("auto", "pt", falada="es")
+        self.assertEqual(pedidos, [("es", "translate")])
+        self.assertTrue(traduziu)
+
+    def test_legenda_no_mesmo_idioma_da_fala_nao_traduz(self):
+        (_, _, _, legenda), pedidos, _, traduziu = self.rodar("auto", "pt",
+                                                              falada="pt")
+        self.assertEqual(pedidos, [("pt", "transcribe")])
+        self.assertFalse(traduziu)
+        self.assertEqual(legenda, "pt")
+
+    def test_avisa_quando_o_idioma_escolhido_parece_errado(self):
+        modelo = ModeloDeMentira([])
+        casos = [
+            ("pt", ("en", 0.98), "inglês"),  # escolheu português, mas ouve inglês
+            ("pt", ("pt", 0.99), ""),        # bate: sem aviso
+            ("pt", ("en", 0.55), ""),        # a detecção não tem certeza: sem aviso
+        ]
+        for idioma, detectado, trecho in casos:
+            with self.subTest(detectado=detectado), \
+                    mock.patch.object(legendar, "detectar_idioma",
+                                      return_value=detectado):
+                aviso = legendar.conferir_idioma(modelo, silencio(1), idioma)
+                self.assertEqual(bool(aviso), bool(trecho))
+                self.assertIn(trecho, aviso)
+
+    def test_nao_confere_quando_o_idioma_e_detectado(self):
+        with mock.patch.object(legendar, "detectar_idioma") as detectar:
+            self.assertEqual(
+                legendar.conferir_idioma(ModeloDeMentira([]), silencio(1), "auto"), "")
+        detectar.assert_not_called()
+
+    def test_quando_precisa_baixar_tradutor(self):
+        self.assertTrue(legendar.precisa_de_tradutor("pt"))
+        self.assertTrue(legendar.precisa_de_tradutor("es", "en"))
+        self.assertFalse(legendar.precisa_de_tradutor("pt", "pt"))  # já é português
+        self.assertFalse(legendar.precisa_de_tradutor("en"))  # o Whisper faz
+        self.assertFalse(legendar.precisa_de_tradutor(""))
+
+
+class TestExtrairTradutor(unittest.TestCase):
+    def zip_com(self, arquivos: dict[str, bytes]):
+        import zipfile
+
+        memoria = io.BytesIO()
+        with zipfile.ZipFile(memoria, "w") as zip_:
+            for nome, dados in arquivos.items():
+                zip_.writestr(nome, dados)
+        return zipfile.ZipFile(memoria)
+
+    def test_guarda_so_o_que_o_tradutor_usa(self):
+        zip_ = self.zip_com({
+            "translate-en_pb-1_9/model/model.bin": b"modelo",
+            "translate-en_pb-1_9/model/config.json": b"{}",
+            "translate-en_pb-1_9/sentencepiece.model": b"sp",
+            "translate-en_pb-1_9/stanza/en/tokenize/ewt.pt": b"nao precisa",
+            "translate-en_pb-1_9/README.md": b"leia",
+        })
+        with tempfile.TemporaryDirectory() as pasta:
+            manifesto = legendar.extrair_tradutor(zip_, Path(pasta))
+            self.assertEqual(set(manifesto), {
+                "model/model.bin", "model/config.json", "sentencepiece.model"})
+            self.assertEqual((Path(pasta) / "model" / "model.bin").read_bytes(),
+                             b"modelo")
+            self.assertFalse((Path(pasta) / "stanza").exists())
+
+    def test_recusa_caminho_que_sai_da_pasta(self):
+        zip_ = self.zip_com({
+            "en_es/model/../../../fora.txt": b"perigo",
+            "en_es/model/model.bin": b"m",
+            "en_es/sentencepiece.model": b"sp",
+        })
+        with tempfile.TemporaryDirectory() as pasta:
+            with self.assertRaises(ErroLegenda):
+                legendar.extrair_tradutor(zip_, Path(pasta) / "tradutor")
+            self.assertFalse((Path(pasta).parent / "fora.txt").exists())
+
+    def test_pacote_sem_o_modelo_e_recusado(self):
+        zip_ = self.zip_com({"en_es/README.md": b"so isso"})
+        with tempfile.TemporaryDirectory() as pasta:
+            with self.assertRaises(ErroLegenda):
+                legendar.extrair_tradutor(zip_, Path(pasta))
+
+
+# ──────────────────────────────────────────────────────────────────────────────────────
 # Modelo: manifesto, defesa de caminho e download
 # ──────────────────────────────────────────────────────────────────────────────────────
 

@@ -83,6 +83,10 @@ COMO LEGENDAR
   Depois, tudo é feito no seu computador, sem internet. A transcrição leva mais ou
   menos o tempo do vídeo e usa cerca de 1 GB de memória.
 
+  Para a legenda sair traduzida (um vídeo em inglês com legenda em português, por
+  exemplo), escolha o idioma em "Legenda em". Para português e espanhol, o programa
+  baixa um tradutor na primeira vez (63 MB ou 83 MB); para inglês, não baixa nada.
+
 SE ALGUM SITE PARAR DE FUNCIONAR
   Clique em "Atualizar", no rodapé da janela, e abra o programa de novo.
 
