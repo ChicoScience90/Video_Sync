@@ -87,17 +87,21 @@ Na aba **Legendar vídeo**, a fala do vídeo vira legenda:
    mostram a legenda sozinhos quando ela tem o mesmo nome do vídeo.
 
 - **Precisão**: **Rápida** serve para a maioria dos vídeos. **Mais precisa** erra
-  menos, mas demora bem mais.
+  menos, mas demora mais ou menos o dobro.
 - **Idioma da fala**: o programa detecta sozinho. Escolha o idioma só se ele errar.
 - **Embutir no vídeo**: cria também uma cópia do vídeo com a legenda dentro, como
   `viagem (legendado).mp4`, sem perder qualidade. Funciona com MP4, MOV e MKV.
 - Se já existir uma legenda com esse nome, a nova ganha um número, como
   `viagem (2).srt`: nada é apagado, e o vídeo original não muda.
+- **Cancelar** pode levar alguns segundos (até uns 30 s na Mais precisa): o programa
+  termina o trecho de 30 s que está transcrevendo e para. Nenhum `.srt` pela metade
+  fica para trás.
 
 Na primeira vez, o programa baixa o **modelo de transcrição**: 464 MB na Rápida,
 1,4 GB na Mais precisa. Isso acontece uma vez só. Depois, a transcrição é feita no
-seu computador, sem internet e sem conta, e leva mais ou menos o tempo do vídeo.
-Enquanto transcreve, ele usa cerca de 1 GB de memória.
+seu computador, sem internet e sem conta. Num computador comum, a Rápida leva menos
+que a duração do vídeo, e a Mais precisa, mais ou menos a duração. Enquanto
+transcreve, ele usa cerca de 1 GB de memória.
 
 No botão de ajustes, no alto da janela, ficam as **configurações**: a pasta dos
 downloads e o **login do navegador**, para vídeos que pedem conta.
@@ -163,7 +167,8 @@ Antes de publicar uma versão, abra o `Baixador.exe` extraído do zip e confira:
 - [ ] um vídeo arrastado na aba **Converter em áudio** vira MP3;
 - [ ] um vídeo com fala em português, na aba **Legendar vídeo**, ganha o `.srt`;
 - [ ] um vídeo só com música termina com a mensagem de que não achou fala;
-- [ ] cancelar durante a transcrição não deixa `.srt` pela metade;
+- [ ] cancelar durante a transcrição para em até uns 30 s e não deixa `.srt` pela
+  metade;
 - [ ] com **Embutir no vídeo**, um MP4 ganha a cópia legendada (a legenda aparece
   no VLC em Legenda → Faixa de legenda);
 - [ ] o segundo vídeo legendado em seguida começa sem esperar carregar o modelo;
@@ -338,6 +343,12 @@ MOV e MKV; nos outros formatos, sai só o `.srt`.
 **Cada linha da legenda tem no máximo 42 letras**, o padrão de TV e streaming, e as
 frases longas são divididas em linhas de tamanho parecido.
 
+**Para parar, aperte Ctrl+C.** O que estava pela metade (a legenda, a cópia
+legendada ou o download do modelo) é apagado. Vídeos longos são transcritos em
+blocos de 5 minutos, cortados nas pausas da fala, então o Ctrl+C responde rápido
+mesmo num vídeo de horas: em poucos segundos no `small`, em até uns 30 s no
+`medium`.
+
 ## Onde ficam os arquivos
 
 O programa com janela salva tudo em `Downloads\Baixador` (dá para trocar nas
@@ -406,9 +417,9 @@ vez de "Detectar sozinho" (`-l pt` no terminal) e, se ainda errar muito, use a
 precisão **Mais precisa**.
 
 **A legenda demora muito ou o computador fica lento.** A transcrição usa o
-processador inteiro e cerca de 1 GB de memória, e leva mais ou menos o tempo do
-vídeo na precisão **Rápida** (a **Mais precisa** leva bem mais). Feche outros
-programas pesados enquanto ela roda.
+processador inteiro e cerca de 1 GB de memória. Na precisão **Rápida**, leva menos
+que a duração do vídeo; a **Mais precisa** leva mais ou menos o dobro disso. Feche
+outros programas pesados enquanto ela roda.
 
 ## Uso responsável
 
