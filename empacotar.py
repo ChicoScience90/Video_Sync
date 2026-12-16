@@ -41,7 +41,14 @@ FERRAMENTAS = CONSTRUCAO / "ferramentas"
 
 # O que não precisa ir junto (deixa o programa menor). O imageio_ffmpeg traria uma
 # segunda cópia do ffmpeg (100 MB): o programa empacotado usa a da pasta ferramentas.
-DEIXAR_DE_FORA = ["imageio_ffmpeg", "tkinter", "unittest", "pydoc", "test", "lib2to3"]
+# O av (PyAV, 78 MB) também é um ffmpeg: o faster-whisper o usaria para ler o áudio,
+# mas o legendar.py lê com o ffmpeg da pasta ferramentas (veja importar_whisper).
+# O hf_xet (10 MB) acelera downloads do Hugging Face, mas o modelo de legendas é
+# baixado pelo próprio legendar.py.
+DEIXAR_DE_FORA = [
+    "imageio_ffmpeg", "av", "hf_xet",
+    "tkinter", "unittest", "pydoc", "test", "lib2to3",
+]
 
 LEIA_ME = """\
 BAIXADOR — vídeos, músicas e GIFs                                   versão {versao}
@@ -63,8 +70,18 @@ COMO USAR
   Downloads\\Baixador (dá para trocar nas configurações, no botão de ajustes).
 
   Para tirar o áudio de um vídeo que já está no computador, arraste o vídeo para a
-  janela (ou use a aba "Converter vídeo do computador" > "Escolher vídeos...").
-  Ele vira MP3, ou o formato escolhido, na mesma pasta dos downloads.
+  janela (ou use a aba "Converter em áudio" > "Escolher vídeos..."). Ele vira MP3,
+  ou o formato escolhido, na mesma pasta dos downloads.
+
+COMO LEGENDAR
+  Abra a aba "Legendar vídeo" e arraste o vídeo para a janela. A fala vira legenda
+  num arquivo .srt ao lado do vídeo, com o mesmo nome (o VLC e outros players
+  mostram sozinhos). Marque "Embutir no vídeo" para ganhar também uma cópia do
+  vídeo com a legenda dentro.
+
+  Na primeira vez, o programa baixa o modelo de transcrição (464 MB, uma vez só).
+  Depois, tudo é feito no seu computador, sem internet. A transcrição leva mais ou
+  menos o tempo do vídeo e usa cerca de 1 GB de memória.
 
 SE ALGUM SITE PARAR DE FUNCIONAR
   Clique em "Atualizar", no rodapé da janela, e abra o programa de novo.
@@ -171,6 +188,9 @@ def rodar_pyinstaller(versao: str) -> None:
         "--runtime-hook", str(PROJETO / "hook_pythonnet.py"),
         # a ficha do yt-dlp diz a versão que veio junto (veja atualizacao.py)
         "--copy-metadata", "yt-dlp",
+        # o modelo do VAD (silero_vad_v6.onnx), que pula os trechos sem fala nas
+        # legendas: é um arquivo de dados, que o PyInstaller não acha sozinho
+        "--collect-data", "faster_whisper",
         "--distpath", str(SAIDA),
         "--workpath", str(CONSTRUCAO / "pyinstaller"),
         "--specpath", str(CONSTRUCAO),

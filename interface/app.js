@@ -19,10 +19,14 @@ const ICONES = {
   video:    '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9.5 4.5 2.5-4.5 2.5z"/></svg>',
   audio:    '<svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>',
   gif:      '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>',
+  legendar: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 15h4M13.5 15H17M7 11.5h2.5M12 11.5h5"/></svg>',
 };
 
 // vídeo do computador que vira áudio: o desenho é o mesmo do áudio
 ICONES.converter = ICONES.audio;
+
+// as abas e o painel de cada uma
+const ABAS = ["internet", "computador", "legenda"];
 
 // situações em que o download ainda não terminou
 const ATIVOS = new Set(["fila", "comecando", "baixando", "convertendo", "processando"]);
@@ -32,7 +36,7 @@ const COM_PORCENTAGEM = new Set(["baixando", "convertendo"]);
 
 const estado = {
   versao: -1,            // versão da lista que está desenhada
-  aba: "internet",       // "internet" ou "computador"
+  aba: "internet",       // "internet", "computador" ou "legenda"
   tipo: "video",         // "video" ou "audio"
   formatoGif: "gif",     // "gif" ou "mp4"
   ativos: false,         // tem download em andamento?
@@ -59,6 +63,9 @@ async function iniciar() {
   estado.formatoGif = config.formato_gif;
   $("#qualidade").value = config.qualidade;
   $("#formato-audio").value = config.formato_audio;
+  preencherModelos(config.modelos_legenda, config.modelo_legenda);
+  $("#idioma-legenda").value = config.idioma_legenda;
+  $("#embutir-legenda").checked = config.embutir_legenda;
   $("#pasta").textContent = config.pasta;
   $("#pasta").title = config.pasta;
   preencherNavegadores(config.navegadores, config.navegador);
@@ -73,7 +80,7 @@ async function iniciar() {
 }
 
 function ligarEventos() {
-  // abas: link da internet ou vídeo do computador
+  // abas: link da internet, ou vídeo do computador (áudio ou legenda)
   $("#abas").addEventListener("click", (e) => {
     const aba = e.target.closest("button");
     if (aba) mostrarAba(aba.dataset.aba);
@@ -116,9 +123,15 @@ function ligarEventos() {
     });
   }
 
-  // vídeos do computador (o clique no botão também chega aqui)
-  $("#area-soltar").addEventListener("click", escolherVideos);
+  // vídeos do computador (o clique no botão também chega aqui); a Api sabe a aba
+  // aberta e decide se eles viram áudio ou legenda
+  for (const area of document.querySelectorAll(".area-soltar")) {
+    area.addEventListener("click", escolherVideos);
+  }
   $("#formato-audio").addEventListener("change", salvarPreferencias);
+  $("#modelo-legenda").addEventListener("change", salvarPreferencias);
+  $("#idioma-legenda").addEventListener("change", salvarPreferencias);
+  $("#embutir-legenda").addEventListener("change", salvarPreferencias);
 
   // lista de downloads
   $("#tarefas").addEventListener("click", aoClicarNaTarefa);
@@ -172,7 +185,8 @@ function ligarEventos() {
     }
   });
 
-  // arrastar para a janela: arquivos viram áudio; links vão para o campo do link
+  // arrastar para a janela: arquivos viram áudio (ou legenda, na aba de legendas);
+  // links vão para o campo do link
   document.addEventListener("dragover", (e) => {
     e.preventDefault();
     if (!temArquivos(e)) return;
@@ -207,14 +221,15 @@ function ligarEventos() {
 }
 
 function mostrarAba(aba) {
+  if (aba !== estado.aba) api().definir_aba(aba);  // sem esperar a resposta
   estado.aba = aba;
   for (const botao of $("#abas").children) {
     botao.setAttribute("aria-selected", botao.dataset.aba === aba);
   }
-  $("#painel-internet").hidden = aba !== "internet";
-  $("#painel-computador").hidden = aba !== "computador";
-  $("#vazio-internet").hidden = aba !== "internet";
-  $("#vazio-computador").hidden = aba !== "computador";
+  for (const nome of ABAS) {
+    $(`#painel-${nome}`).hidden = aba !== nome;
+    $(`#vazio-${nome}`).hidden = aba !== nome;
+  }
 }
 
 
@@ -322,6 +337,9 @@ function salvarPreferencias() {
     formato_gif: estado.formatoGif,
     formato_audio: $("#formato-audio").value,
     navegador: $("#navegador").value,
+    modelo_legenda: $("#modelo-legenda").value,
+    idioma_legenda: $("#idioma-legenda").value,
+    embutir_legenda: $("#embutir-legenda").checked,
   });
 }
 
@@ -337,7 +355,7 @@ function esconderMensagem() {
 }
 
 
-// ─── Vídeos do computador (viram áudio) ─────────────────────────────────────────────
+// ─── Vídeos do computador (viram áudio ou ganham legenda) ──────────────────────────
 
 let escolhendo = false;
 
@@ -347,7 +365,11 @@ async function escolherVideos() {
   escolhendo = true;
   try {
     const resposta = await api().escolher_videos();
-    avisarConversoes(resposta.ids.length, $("#formato-audio").value.toUpperCase());
+    if (estado.aba === "legenda") {
+      avisarLegendas(resposta.ids.length);
+    } else {
+      avisarConversoes(resposta.ids.length, $("#formato-audio").value.toUpperCase());
+    }
     acompanhar();
   } finally {
     escolhendo = false;
@@ -362,6 +384,32 @@ function avisarConversoes(quantidade, formato) {
   }
 }
 
+function avisarLegendas(quantidade) {
+  if (quantidade === 1) {
+    mostrarAviso("O vídeo entrou na fila para ganhar legenda.");
+  } else if (quantidade > 1) {
+    mostrarAviso(`${quantidade} vídeos entraram na fila para ganhar legenda.`);
+  }
+}
+
+/** As opções de precisão, dizendo quanto baixa enquanto o modelo não foi baixado. */
+function preencherModelos(modelos, escolhido) {
+  const nomes = { small: "Rápida", medium: "Mais precisa (mais lenta)" };
+  const opcoes = Object.entries(modelos).map(([valor, modelo]) => {
+    let texto = nomes[valor] || valor;
+    if (!modelo.pronto) {
+      // MB "do Windows", como a barra de download: 1 GB = 1024 MB
+      const tamanho = modelo.tamanho_mb >= 1000
+        ? `${(modelo.tamanho_mb / 1024).toFixed(1).replace(".", ",")} GB`
+        : `${modelo.tamanho_mb} MB`;
+      texto += ` · baixa ${tamanho}`;
+    }
+    return new Option(texto, valor);
+  });
+  $("#modelo-legenda").replaceChildren(...opcoes);
+  $("#modelo-legenda").value = escolhido;
+}
+
 function temArquivos(e) {
   return Array.from(e.dataTransfer?.types || []).includes("Files");
 }
@@ -369,8 +417,16 @@ function temArquivos(e) {
 function mostrarSoltar() {
   const camada = $("#soltar-aqui");
   if (!camada.hidden) return;  // o dragover chega muitas vezes por segundo
-  const formato = $("#formato-audio").value.toUpperCase();
-  $("#soltar-formato").textContent = `Cada vídeo vira um ${formato}`;
+  const legenda = estado.aba === "legenda";
+  $(".soltar-caixa svg").outerHTML = legenda ? ICONES.legendar : ICONES.audio;
+  if (legenda) {
+    $("#soltar-titulo").textContent = "Solte para gerar as legendas";
+    $("#soltar-formato").textContent = "Cada vídeo ganha um .srt ao lado dele";
+  } else {
+    const formato = $("#formato-audio").value.toUpperCase();
+    $("#soltar-titulo").textContent = "Solte para converter em áudio";
+    $("#soltar-formato").textContent = `Cada vídeo vira um ${formato}`;
+  }
   camada.hidden = false;
 }
 
@@ -383,6 +439,16 @@ window.aoAdicionarConversoes = (quantidade, formato) => {
   if (quantidade) {
     mostrarAba("computador");
     avisarConversoes(quantidade, formato);
+  } else {
+    mostrarAviso("Não encontrei nenhum vídeo no que foi arrastado.");
+  }
+  acompanhar();
+};
+
+// a mesma coisa, quando os arquivos são soltos com a aba de legendas aberta
+window.aoAdicionarLegendas = (quantidade) => {
+  if (quantidade) {
+    avisarLegendas(quantidade);
   } else {
     mostrarAviso("Não encontrei nenhum vídeo no que foi arrastado.");
   }
@@ -504,7 +570,8 @@ function desenharTarefa(elemento, t) {
   // (no vídeo do computador, parar o mouse em cima mostra onde ele está)
   const titulo = t.playlist || t.titulo || t.url;
   elemento.querySelector(".titulo").textContent = titulo;
-  elemento.querySelector(".titulo").title = t.tipo === "converter" ? t.url : titulo;
+  const local = t.tipo === "converter" || t.tipo === "legendar";
+  elemento.querySelector(".titulo").title = local ? t.url : titulo;
 
   let subtitulo = `${t.site} · ${t.resumo}`;
   if (t.total_itens && ATIVOS.has(t.estado)) {
@@ -580,6 +647,11 @@ function desenharStatus(status, t) {
 }
 
 function textoConcluido(t) {
+  // na legenda, o detalhe diz o idioma da fala ("português (98%)")
+  if (t.tipo === "legendar") {
+    const feito = t.arquivos > 1 ? "legenda embutida no vídeo" : t.arquivo;
+    return `Pronto · ${feito}` + (t.detalhe ? ` · ${t.detalhe}` : "");
+  }
   if (t.arquivos > 1 || t.total_itens) {
     let texto = t.arquivos === 1 ? "1 arquivo salvo" : `${t.arquivos} arquivos salvos`;
     if (t.ja_existiam === 1) texto += " (1 já estava baixado)";

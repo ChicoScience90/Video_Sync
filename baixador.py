@@ -44,6 +44,7 @@ from pathlib import Path
 import atualizacao
 import baixar_video
 import extrair_audio
+import legendar
 import motor
 from atualizacao import PASTA_DO_APP
 
@@ -52,7 +53,7 @@ from atualizacao import PASTA_DO_APP
 # Configurações
 # ──────────────────────────────────────────────────────────────────────────────────────
 
-VERSAO = "1.1.0"
+VERSAO = "1.2.0"
 
 # no programa empacotado, os arquivos que vêm junto ficam em sys._MEIPASS
 PASTA_DO_PROGRAMA = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -245,6 +246,10 @@ def config_padrao() -> dict:
         "formato_audio":    "mp3",
         # de onde foi escolhido o último vídeo do computador
         "pasta_dos_videos": str(pasta_de_downloads()),
+        # aba "Legendar vídeo"
+        "idioma_legenda":   "auto",
+        "modelo_legenda":   "small",
+        "embutir_legenda":  False,
     }
 
 
@@ -255,9 +260,10 @@ def ler_config() -> dict:
     except (OSError, ValueError):
         return config
 
-    # só aproveita o que faz sentido (o arquivo pode ter sido editado à mão)
+    # só aproveita o que faz sentido (o arquivo pode ter sido editado à mão): cada
+    # valor precisa ser do mesmo tipo que o padrão (texto, ou sim/não no embutir)
     for chave, valor in salva.items() if isinstance(salva, dict) else []:
-        if chave in config and isinstance(valor, str):
+        if chave in config and type(valor) is type(config[chave]):
             config[chave] = valor
     if config["navegador"] not in NAVEGADORES:
         config["navegador"] = ""
@@ -265,14 +271,25 @@ def ler_config() -> dict:
         config["qualidade"] = ""
     if config["formato_audio"] not in extrair_audio.FORMATOS:
         config["formato_audio"] = "mp3"
+    if config["idioma_legenda"] not in legendar.LINGUAS:
+        config["idioma_legenda"] = "auto"
+    if config["modelo_legenda"] not in legendar.MODELOS:
+        config["modelo_legenda"] = "small"
     return config
 
 
+# o pywebview atende cada pedido da tela numa thread: sem a trava, duas opções
+# mudadas quase juntas gravariam o mesmo .tmp ao mesmo tempo, e uma se perderia
+_trava_da_config = threading.Lock()
+
+
 def salvar_config(config: dict) -> None:
-    ARQUIVO_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    temporario = ARQUIVO_CONFIG.with_suffix(".tmp")
-    temporario.write_text(json.dumps(config, ensure_ascii=False, indent=2), "utf-8")
-    temporario.replace(ARQUIVO_CONFIG)
+    with _trava_da_config:
+        ARQUIVO_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        temporario = ARQUIVO_CONFIG.with_suffix(".tmp")
+        texto = json.dumps(config, ensure_ascii=False, indent=2)
+        temporario.write_text(texto, "utf-8")
+        temporario.replace(ARQUIVO_CONFIG)
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────
@@ -291,6 +308,8 @@ class Api:
         self._config = config
         self._janela = None
         self._pode_fechar = False
+        # aba aberta na tela: decide se o vídeo arrastado vira áudio ou legenda
+        self._aba = "internet"
 
     # ── Começo ────────────────────────────────────────────────────────────────────────
 
@@ -299,6 +318,10 @@ class Api:
             **self._config,
             "versao":      VERSAO,
             "navegadores": NAVEGADORES,
+            # para a tela dizer "baixa 464 MB" só enquanto o modelo não foi baixado
+            "modelos_legenda": {
+                nome: legendar.estado_do_modelo(nome) for nome in legendar.MODELOS
+            },
         }
 
     def versoes(self) -> dict:
@@ -365,10 +388,18 @@ class Api:
     def limpar_terminados(self) -> None:
         self._motor.limpar_terminadas()
 
-    # ── Vídeos do computador (viram áudio) ────────────────────────────────────────────
+    # ── Vídeos do computador (viram áudio ou ganham legenda) ──────────────────────────
+
+    def definir_aba(self, aba: str) -> None:
+        """A tela avisa a cada troca de aba."""
+        if aba in ("internet", "computador", "legenda"):
+            self._aba = aba
 
     def escolher_videos(self) -> dict:
-        """Abre o "Abrir arquivo" do Windows; os vídeos escolhidos entram na fila."""
+        """Abre o "Abrir arquivo" do Windows; os vídeos escolhidos entram na fila.
+
+        Na aba de legendas eles ganham legenda; nas outras, viram áudio.
+        """
         import webview
 
         inicial = Path(self._config["pasta_dos_videos"])
@@ -389,23 +420,33 @@ class Api:
         # da próxima vez, o diálogo já abre nessa pasta
         self._config["pasta_dos_videos"] = str(Path(escolhidos[0]).parent)
         salvar_config(self._config)
-        return {"ids": self._adicionar_conversoes(list(escolhidos))}
+        return {"ids": self._adicionar_locais(list(escolhidos))}
 
     def miniatura(self, id_tarefa: int) -> str:
         """O quadro do vídeo do computador (a tela pede uma vez para cada vídeo)."""
         return self._motor.miniatura_local(int(id_tarefa))
 
-    def _adicionar_conversoes(self, caminhos: list[str]) -> list[int]:
-        """Põe cada vídeo na fila (uma pasta vale pelos vídeos que tem dentro)."""
+    def _adicionar_locais(self, caminhos: list[str]) -> list[int]:
+        """Põe cada vídeo na fila (uma pasta vale pelos vídeos que tem dentro).
+
+        Na aba de legendas, cada um ganha legenda; nas outras, vira áudio.
+        """
         videos, _ = extrair_audio.listar_videos(caminhos)
+        config = self._config
+        if self._aba == "legenda":
+            pedido = {
+                "tipo":           "legendar",
+                "idioma":         config["idioma_legenda"],
+                "modelo_whisper": config["modelo_legenda"],
+                "embutir":        config["embutir_legenda"],
+            }
+        else:
+            pedido = {"tipo": "converter", "formato_audio": config["formato_audio"]}
+
         ids = []
         for video in videos:
             tarefa = self._motor.adicionar(
-                url="",
-                tipo="converter",
-                pasta=self._config["pasta"],
-                video_local=str(video),
-                formato_audio=self._config["formato_audio"],
+                url="", pasta=config["pasta"], video_local=str(video), **pedido
             )
             ids.append(tarefa.id)
         return ids
@@ -423,15 +464,21 @@ class Api:
             registro.exception("Arrastar arquivos para a janela não vai funcionar")
 
     def _ao_soltar(self, evento: dict) -> None:
-        """Arquivos arrastados para a janela viram áudio, como no "Escolher"."""
+        """Arquivos arrastados para a janela, como no "Escolher".
+
+        Na aba de legendas eles ganham legenda; nas outras, viram áudio.
+        """
         arquivos = (evento.get("dataTransfer") or {}).get("files") or []
         if not arquivos:
             return  # foi um link arrastado: a tela cuida dele
 
         caminhos = [a.get("pywebviewFullPath") for a in arquivos]
-        quantidade = len(self._adicionar_conversoes([c for c in caminhos if c]))
-        formato = json.dumps(self._config["formato_audio"].upper())
-        self._janela.evaluate_js(f"aoAdicionarConversoes({quantidade}, {formato})")
+        quantidade = len(self._adicionar_locais([c for c in caminhos if c]))
+        if self._aba == "legenda":
+            self._janela.evaluate_js(f"aoAdicionarLegendas({quantidade})")
+        else:
+            formato = json.dumps(self._config["formato_audio"].upper())
+            self._janela.evaluate_js(f"aoAdicionarConversoes({quantidade}, {formato})")
 
     # ── Arquivos e pastas ─────────────────────────────────────────────────────────────
 
@@ -484,18 +531,22 @@ class Api:
     # ── Preferências ──────────────────────────────────────────────────────────────────
 
     def salvar_preferencias(self, preferencias: dict) -> None:
-        """Lembra as últimas escolhas (tipo, qualidade, formatos, navegador)."""
+        """Lembra as últimas escolhas (tipo, qualidade, formatos, navegador...)."""
         valores_aceitos = {
-            "tipo":          {"video", "audio"},
-            "qualidade":     QUALIDADES,
-            "formato_gif":   {"gif", "mp4"},
-            "formato_audio": set(extrair_audio.FORMATOS),
-            "navegador":     {"", *NAVEGADORES},
+            "tipo":           {"video", "audio"},
+            "qualidade":      QUALIDADES,
+            "formato_gif":    {"gif", "mp4"},
+            "formato_audio":  set(extrair_audio.FORMATOS),
+            "navegador":      {"", *NAVEGADORES},
+            "idioma_legenda": set(legendar.LINGUAS),
+            "modelo_legenda": set(legendar.MODELOS),
         }
         for chave, aceitos in valores_aceitos.items():
             valor = preferencias.get(chave)
-            if valor in aceitos:
+            if isinstance(valor, str) and valor in aceitos:
                 self._config[chave] = valor
+        if isinstance(preferencias.get("embutir_legenda"), bool):
+            self._config["embutir_legenda"] = preferencias["embutir_legenda"]
 
         self._motor.navegador = self._config["navegador"] or None
         salvar_config(self._config)

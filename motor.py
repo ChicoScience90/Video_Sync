@@ -6,8 +6,9 @@ thread separada e guarda o andamento de cada um, que a janela consulta algumas v
 por segundo.
 
 As regras são as mesmas da linha de comando: vídeos e músicas passam pelo
-baixar_video.py (yt-dlp), GIFs pelo baixar_gif.py (GIPHY) e vídeos do computador
-que viram áudio pelo extrair_audio.py (ffmpeg).
+baixar_video.py (yt-dlp), GIFs pelo baixar_gif.py (GIPHY), vídeos do computador
+que viram áudio pelo extrair_audio.py (ffmpeg) e os que ganham legenda pelo
+legendar.py (Whisper).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import atualizacao
 import baixar_gif
 import baixar_video
 import extrair_audio
+import legendar
 from baixar_video import Tela, formatar_tempo, tipo_do_erro
 
 
@@ -42,8 +44,8 @@ from baixar_video import Tela, formatar_tempo, tipo_do_erro
 # Situação de cada download, na ordem em que acontecem
 NA_FILA     = "fila"
 COMECANDO   = "comecando"    # o yt-dlp está lendo a página do vídeo
-BAIXANDO    = "baixando"
-CONVERTENDO = "convertendo"  # vídeo do computador virando áudio
+BAIXANDO    = "baixando"     # também o modelo de legendas, na primeira vez
+CONVERTENDO = "convertendo"  # vídeo do computador virando áudio, ou legenda
 PROCESSANDO = "processando"  # juntando, convertendo, cortando, colocando a capa
 CONCLUIDO   = "concluido"
 ERRO        = "erro"
@@ -54,8 +56,11 @@ FINAIS = (CONCLUIDO, ERRO, CANCELADO)
 # o que a pessoa pediu (o resto da Tarefa é o andamento)
 CAMPOS_DO_PEDIDO = (
     "url", "tipo", "pasta", "qualidade", "trecho", "playlist", "formato_gif",
-    "video_local", "formato_audio",
+    "video_local", "formato_audio", "idioma", "embutir", "modelo_whisper",
 )
+
+# tipos de tarefa que trabalham com um vídeo do computador, e não com um link
+TIPOS_LOCAIS = ("converter", "legendar")
 
 # qualidade do áudio convertido (a mesma do --mp3 do baixar_video.py)
 BITRATE = baixar_video.QUALIDADE_MP3 + "k"
@@ -217,7 +222,8 @@ class Tarefa:
     # o pedido
     id: int
     url: str                                   # link ("" ao converter)
-    tipo: str                                  # "video", "audio", "gif" ou "converter"
+    tipo: str                                  # "video", "audio", "gif",
+                                               # "converter" ou "legendar"
     pasta: str
     qualidade: int | None = None               # altura máxima (None = a melhor)
     trecho: tuple[float, float | None] | None = None
@@ -225,6 +231,9 @@ class Tarefa:
     formato_gif: str = "gif"                   # "gif" ou "mp4"
     video_local: str = ""                      # vídeo do computador a converter
     formato_audio: str = "mp3"                 # formato do áudio convertido
+    idioma: str = "auto"                       # da fala, para legendar
+    embutir: bool = False                      # legenda também dentro do vídeo
+    modelo_whisper: str = "small"              # "small" ou "medium"
 
     # o andamento (o que a janela mostra)
     estado: str = NA_FILA
@@ -246,7 +255,7 @@ class Tarefa:
 
     def __post_init__(self) -> None:
         # o vídeo do computador já tem nome: ele é o título desde a fila
-        if self.tipo == "converter" and not self.titulo:
+        if self.tipo in TIPOS_LOCAIS and not self.titulo:
             self.titulo = Path(self.video_local).name
 
     def resumo(self) -> str:
@@ -255,6 +264,13 @@ class Tarefa:
             return "GIF" if self.formato_gif == "gif" else "GIF em MP4"
         if self.tipo == "converter":
             return f"Converter para {self.formato_audio.upper()}"
+        if self.tipo == "legendar":
+            texto = "Legendas embutidas no vídeo" if self.embutir else "Legendas (SRT)"
+            if self.idioma != "auto":
+                texto += f" · {legendar.nome_da_lingua(self.idioma)}"
+            if self.modelo_whisper != "small":
+                texto += " · mais precisa"
+            return texto
 
         if self.tipo == "audio":
             partes = ["Só áudio (MP3)"]
@@ -276,10 +292,12 @@ class Tarefa:
             return self.formato_gif
         if self.tipo == "converter":
             return self.formato_audio
+        if self.tipo == "legendar":
+            return "srt"
         return "mp3" if self.tipo == "audio" else "mp4"
 
     def para_janela(self) -> dict:
-        local = self.tipo == "converter"
+        local = self.tipo in TIPOS_LOCAIS
         return {
             "id":          self.id,
             "url":         self.url or self.video_local,
@@ -605,6 +623,8 @@ class Motor:
                     self._baixar_gif(tarefa)
                 elif tarefa.tipo == "converter":
                     self._converter_audio(tarefa)
+                elif tarefa.tipo == "legendar":
+                    self._legendar(tarefa)
                 else:
                     self._baixar_video(tarefa)
             except Exception as erro:
@@ -791,3 +811,108 @@ class Motor:
 
         self.mudar(tarefa, estado=CONCLUIDO, progresso=1.0, detalhe="",
                    arquivos=[str(destino)])
+
+    def _legendar(self, tarefa: Tarefa) -> None:
+        """Vídeo do computador -> legenda .srt ao lado dele, com o legendar.py."""
+        video = Path(tarefa.video_local)
+
+        def falhar(mensagem: str, dica: str = "") -> None:
+            self.mudar(tarefa, estado=ERRO, progresso=None, detalhe="",
+                       erro=maiuscula(mensagem), dica=dica)
+
+        def cancelado() -> None:
+            self.mudar(tarefa, estado=CANCELADO, progresso=None, detalhe="",
+                       cancelar=False)
+
+        if not self.ffmpeg:
+            return falhar("falta o ffmpeg. Instale com: python -m pip install "
+                          "imageio-ffmpeg")
+        if not video.is_file():
+            return falhar("não encontrei o vídeo. Ele foi apagado ou mudou de lugar?")
+
+        analise = extrair_audio.analisar(self.ffmpeg, video)
+        self.mudar(tarefa, miniatura_local=miniatura_do_video(
+            self.ffmpeg, video, analise.duracao
+        ))
+        ultima_mudanca = 0.0
+
+        def pode_desenhar() -> bool:
+            """Confere o Cancelar e não atualiza a janela a cada pedacinho."""
+            nonlocal ultima_mudanca
+            if tarefa.cancelar:
+                raise Cancelado
+            agora = time.monotonic()
+            if agora - ultima_mudanca < 0.25:
+                return False
+            ultima_mudanca = agora
+            return True
+
+        # 1. o modelo: na primeira vez é baixado, e a barra mostra esse download
+        def ao_baixar_modelo(lidos: int, total: int) -> None:
+            if pode_desenhar():
+                self.mudar(
+                    tarefa, estado=BAIXANDO, progresso=lidos / total,
+                    detalhe=f"Baixando o modelo de legendas (uma vez só): "
+                            f"{tamanho(lidos)} de {tamanho(total)}",
+                )
+
+        nome = tarefa.modelo_whisper
+        detalhe = ("Carregando o modelo de legendas..." if legendar.modelo_pronto(nome)
+                   else "Preparando o download do modelo de legendas...")
+        self.mudar(tarefa, detalhe=detalhe)
+        try:
+            modelo = legendar.abrir_modelo(nome, ao_baixar_modelo)
+            if tarefa.cancelar:
+                raise Cancelado
+
+            # 2. o áudio e a transcrição
+            self.mudar(tarefa, estado=CONVERTENDO, progresso=None,
+                       detalhe="Lendo o áudio...")
+            audio = legendar.ler_audio(self.ffmpeg, video)
+            self.mudar(tarefa, progresso=0.0, detalhe="Transcrevendo a fala...")
+            inicio = time.monotonic()
+
+            # sem o limite de 4 por segundo: o Whisper entrega os trechos em rajadas,
+            # um bloco de 30 s por vez, e o limite jogaria fora o último da rajada
+            def ao_transcrever(fracao: float, feito: float) -> None:
+                if tarefa.cancelar:
+                    raise Cancelado
+                detalhe = "Transcrevendo"
+                if fracao > 0.02:
+                    faltam = (time.monotonic() - inicio) * (1 - fracao) / fracao
+                    detalhe += f" · faltam {formatar_tempo(round(faltam))}"
+                self.mudar(tarefa, progresso=fracao, detalhe=detalhe)
+
+            segmentos, lingua, certeza = legendar.transcrever(
+                modelo, audio, tarefa.idioma, ao_transcrever
+            )
+            del audio  # pode ter centenas de MB
+
+            destino = nome_livre(video.with_suffix(".srt"))
+            legendar.escrever_srt(segmentos, destino)
+
+        except Cancelado:
+            return cancelado()
+        except legendar.ErroLegenda as erro:
+            return falhar(str(erro), erro.dica)
+
+        idioma = legendar.nome_da_lingua(lingua)
+        if tarefa.idioma == "auto":
+            idioma += f" ({certeza:.0%})"
+        registro.info("[%s] Idioma: %s; %s trechos", tarefa.id, idioma, len(segmentos))
+        arquivos = [str(destino)]
+
+        # 3. a cópia do vídeo com a legenda dentro (se der errado, o .srt fica)
+        if tarefa.embutir:
+            self.mudar(tarefa, estado=PROCESSANDO, progresso=None,
+                       detalhe="Embutindo a legenda no vídeo...")
+            try:
+                alvo = nome_livre(legendar.destino_embutido(video))
+                legendar.embutir_no_video(self.ffmpeg, video, destino, alvo, lingua)
+                arquivos.append(str(alvo))
+            except legendar.ErroLegenda as erro:
+                self.mudar(tarefa, avisos=[*tarefa.avisos, f"{erro} {erro.dica}"])
+
+        # o idioma vai no detalhe para a tela mostrar junto do "Pronto"
+        self.mudar(tarefa, estado=CONCLUIDO, progresso=1.0, detalhe=idioma,
+                   arquivos=arquivos)

@@ -1,10 +1,11 @@
 # Baixador de vídeos
 
-Baixe vídeos, músicas e GIFs da internet, com tudo em português. Dá para usar de dois
-jeitos:
+Baixe vídeos, músicas e GIFs da internet, com tudo em português. Também tira o áudio
+de vídeos e cria legendas para eles a partir da fala. Dá para usar de dois jeitos:
 
 - **Programa com janela** (`Baixador.exe`): cole o link e clique em Baixar, ou
-  arraste um vídeo do computador para virar MP3. Não precisa instalar nada.
+  arraste um vídeo do computador para virar MP3 ou ganhar legenda. Não precisa
+  instalar nada.
 - **Scripts para o terminal**, para quem tem Python:
   - **`baixar_video.py`**: baixa vídeos do YouTube, X (Twitter), Instagram, TikTok,
     Facebook, Reddit, Vimeo e mais de 1000 outros sites. Também baixa só o áudio em
@@ -12,9 +13,12 @@ jeitos:
   - **`extrair_audio.py`**: tira o áudio de vídeos que já estão no seu computador
     (MP3, M4A, FLAC e outros formatos).
   - **`baixar_gif.py`**: baixa GIFs e stickers do [GIPHY](https://giphy.com).
+  - **`legendar.py`**: transcreve a fala de vídeos e salva a legenda em `.srt`.
 
-Os downloads de vídeo usam o [yt-dlp](https://github.com/yt-dlp/yt-dlp) e as
-conversões usam o [ffmpeg](https://ffmpeg.org).
+Os downloads de vídeo usam o [yt-dlp](https://github.com/yt-dlp/yt-dlp), as
+conversões usam o [ffmpeg](https://ffmpeg.org) e as legendas usam o
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper), que roda no seu
+computador, sem internet.
 
 **[⬇ Baixar a versão mais nova do programa](https://github.com/ChicoScience90/Video_Sync/releases/latest)**
 (Windows 10 e 11)
@@ -58,11 +62,10 @@ ou mostrar na pasta.
 
 #### Vídeo do computador para áudio
 
-Na aba **Converter vídeo do computador**, o vídeo que já está no seu computador
-vira áudio:
+Na aba **Converter em áudio**, o vídeo que já está no seu computador vira áudio:
 
-1. **Arraste o vídeo para a janela** (de qualquer aba). Também dá para clicar em
-   **Escolher vídeos...** e escolher no Windows.
+1. **Arraste o vídeo para a janela** (de qualquer aba, menos a de legendas). Também
+   dá para clicar em **Escolher vídeos...** e escolher no Windows.
 2. Pronto: ele entra na mesma fila dos downloads, com andamento e botão de cancelar.
 
 - Em **Converter para**, escolha o formato: **MP3** (toca em tudo), **M4A**,
@@ -72,6 +75,29 @@ vira áudio:
   um arquivo com esse nome, o novo ganha um número, como `video (2).mp3`: nada é
   apagado, e o vídeo original não muda.
 - Também serve para músicas: um `.wav` arrastado vira `.mp3`, por exemplo.
+
+#### Legendar vídeo
+
+Na aba **Legendar vídeo**, a fala do vídeo vira legenda:
+
+1. Com essa aba aberta, **arraste o vídeo para a janela**, ou clique em **Escolher
+   vídeos...**.
+2. A legenda é salva num arquivo `.srt` **ao lado do vídeo**, com o mesmo nome
+   (`viagem.mp4` ganha `viagem.srt`). O VLC, o MPC e o Filmes e TV do Windows
+   mostram a legenda sozinhos quando ela tem o mesmo nome do vídeo.
+
+- **Precisão**: **Rápida** serve para a maioria dos vídeos. **Mais precisa** erra
+  menos, mas demora bem mais.
+- **Idioma da fala**: o programa detecta sozinho. Escolha o idioma só se ele errar.
+- **Embutir no vídeo**: cria também uma cópia do vídeo com a legenda dentro, como
+  `viagem (legendado).mp4`, sem perder qualidade. Funciona com MP4, MOV e MKV.
+- Se já existir uma legenda com esse nome, a nova ganha um número, como
+  `viagem (2).srt`: nada é apagado, e o vídeo original não muda.
+
+Na primeira vez, o programa baixa o **modelo de transcrição**: 464 MB na Rápida,
+1,4 GB na Mais precisa. Isso acontece uma vez só. Depois, a transcrição é feita no
+seu computador, sem internet e sem conta, e leva mais ou menos o tempo do vídeo.
+Enquanto transcreve, ele usa cerca de 1 GB de memória.
 
 No botão de ajustes, no alto da janela, ficam as **configurações**: a pasta dos
 downloads e o **login do navegador**, para vídeos que pedem conta.
@@ -96,19 +122,21 @@ python -m pip install pyinstaller
 python empacotar.py
 ```
 
-O resultado fica em `dist\Baixador.zip` (aproximadamente 100 MB). O zip **não vai
+O resultado fica em `dist\Baixador.zip` (aproximadamente 160 MB). O zip **não vai
 para o repositório** (a pasta `dist/` está no `.gitignore`): ele é publicado à parte,
 nos Releases.
 
 Para lançar uma versão nova:
 
-1. Mude o `VERSAO` no `baixador.py` (por exemplo, de `1.1.0` para `1.2.0`).
-2. Gere o zip de novo com `python empacotar.py` e teste o `Baixador.exe` extraído.
+1. Mude o `VERSAO` no `baixador.py` (por exemplo, de `1.2.0` para `1.3.0`).
+2. Rode os testes com `python -m unittest` (não precisa instalar nada; eles não
+   usam a internet). Depois gere o zip de novo com `python empacotar.py` e teste o
+   `Baixador.exe` extraído, seguindo a [lista de testes à mão](#lista-de-testes-à-mão).
 3. Envie o código: no GitHub Desktop, escreva um resumo, clique em **Commit to
    main** e depois em **Push origin**.
 4. Na [página do repositório](https://github.com/ChicoScience90/Video_Sync), clique
    em **Releases** → **Draft a new release**, crie uma tag com a versão (por exemplo
-   `v1.2.0`), anexe o `Baixador.zip` e publique.
+   `v1.3.0`), anexe o `Baixador.zip` e publique.
 
 Quem já usa o programa apaga a pasta velha e extrai a nova: os downloads e as
 configurações ficam em outras pastas, então nada se perde.
@@ -119,11 +147,30 @@ Como o programa é feito:
 | ------------------- | ---------------------------------------------------------- |
 | `baixador.py`       | abre a janela e liga a tela ao motor                       |
 | `interface/`        | a tela, em HTML, CSS e JavaScript                          |
-| `motor.py`          | a fila de downloads e conversões (usa os scripts abaixo)   |
+| `motor.py`          | a fila de downloads, conversões e legendas (usa os scripts |
+|                     | abaixo)                                                    |
 | `atualizacao.py`    | mantém o yt-dlp em dia, inclusive no programa empacotado   |
 | `empacotar.py`      | gera o `Baixador.zip` com o PyInstaller                    |
 | `hook_pythonnet.py` | ajuda o `.exe` a achar o `Python.Runtime.dll` da janela,   |
 |                     | de qualquer pasta em que ele for aberto                    |
+| `tests/`            | os testes automáticos (`python -m unittest`)               |
+
+#### Lista de testes à mão
+
+Antes de publicar uma versão, abra o `Baixador.exe` extraído do zip e confira:
+
+- [ ] um link do YouTube baixa em vídeo e em MP3;
+- [ ] um vídeo arrastado na aba **Converter em áudio** vira MP3;
+- [ ] um vídeo com fala em português, na aba **Legendar vídeo**, ganha o `.srt`;
+- [ ] um vídeo só com música termina com a mensagem de que não achou fala;
+- [ ] cancelar durante a transcrição não deixa `.srt` pela metade;
+- [ ] com **Embutir no vídeo**, um MP4 ganha a cópia legendada (a legenda aparece
+  no VLC em Legenda → Faixa de legenda);
+- [ ] o segundo vídeo legendado em seguida começa sem esperar carregar o modelo;
+- [ ] as opções da aba de legendas continuam iguais depois de fechar e abrir.
+
+Para testar o primeiro download do modelo de novo, apague a pasta
+`%LOCALAPPDATA%\Baixador\modelos`.
 
 ## Scripts para o terminal
 
@@ -148,7 +195,8 @@ Como o programa é feito:
 
 No macOS e no Linux, use `python3` no lugar de `python` em todos os comandos.
 
-O `baixar_gif.py` não precisa do passo 4: ele usa só o Python.
+O `baixar_gif.py` não precisa do passo 4: ele usa só o Python. O passo 4 também
+instala o faster-whisper, usado só pelo `legendar.py`.
 
 > **Coloque sempre o link entre aspas.** Muitos links têm `&`, que quebra o comando
 > no PowerShell e no CMD.
@@ -231,7 +279,7 @@ autor e capa do vídeo vão junto (a capa só em MP3, M4A e FLAC).
 
 Para baixar direto em MP3, sem guardar o vídeo, use
 `python baixar_video.py "URL" --mp3`. Prefere sem terminal? O programa com janela faz
-o mesmo na aba [Converter vídeo do computador](#vídeo-do-computador-para-áudio).
+o mesmo na aba [Converter em áudio](#vídeo-do-computador-para-áudio).
 
 ### Baixar GIFs do GIPHY: `baixar_gif.py`
 
@@ -253,6 +301,43 @@ e links curtos (`gph.is/...`).
 O GIF vem na qualidade original, com o título no nome do arquivo. O MP4 é bom para
 mandar no WhatsApp, mas o sticker perde o fundo transparente.
 
+### Legendar vídeos: `legendar.py`
+
+```
+python legendar.py "meu video.mp4"
+```
+
+A legenda é salva ao lado do vídeo, com o mesmo nome: `meu video.mp4` ganha
+`meu video.srt`.
+
+| Para...                           | Use                                             |
+| --------------------------------- | ----------------------------------------------- |
+| legendar um vídeo                 | `python legendar.py "video.mp4"`                |
+| legendar vários                   | `python legendar.py "video1.mp4" "video2.mkv"`  |
+| legendar uma pasta inteira        | `python legendar.py videos_baixados`            |
+| usar o modelo mais preciso        | `python legendar.py "video.mp4" -m medium`      |
+| dizer o idioma da fala            | `python legendar.py "video.mp4" -l pt`          |
+| também embutir a legenda no vídeo | `python legendar.py "video.mp4" --embutir`      |
+| refazer uma legenda que já existe | `python legendar.py "video.mp4" --sobrescrever` |
+
+Rodando só `python legendar.py`, ele pergunta qual arquivo legendar, como o
+`extrair_audio.py`.
+
+**Modelos (`-m`).** O `small` (padrão) baixa 464 MB e é rápido. O `medium` baixa
+1,4 GB, erra menos e demora mais ou menos o dobro: num teste, um vídeo de 47 s
+levou 22 s no `small` e 49 s no `medium`. O modelo é baixado na primeira vez e
+fica em `%LOCALAPPDATA%\Baixador\modelos`, a mesma pasta que o programa com janela
+usa: quem já baixou por um não baixa de novo pelo outro.
+
+**Idioma (`-l`).** Aceita `auto` (padrão, detecta sozinho), `pt`, `en` e `es`.
+
+**Embutir (`--embutir`).** Cria `video (legendado).mp4` com a legenda como faixa
+que dá para ligar e desligar no player, sem recodificar o vídeo. Funciona com MP4,
+MOV e MKV; nos outros formatos, sai só o `.srt`.
+
+**Cada linha da legenda tem no máximo 42 letras**, o padrão de TV e streaming, e as
+frases longas são divididas em linhas de tamanho parecido.
+
 ## Onde ficam os arquivos
 
 O programa com janela salva tudo em `Downloads\Baixador` (dá para trocar nas
@@ -268,6 +353,11 @@ Os scripts criam cada um a sua pasta ao lado dos arquivos do projeto:
 | `baixar_gif.py`    | `gifs_baixados/`    |
 
 Para salvar em outro lugar, use `-o "caminho da pasta"` em qualquer um deles.
+
+As **legendas** são a exceção: tanto o programa com janela quanto o `legendar.py`
+salvam o `.srt` ao lado do vídeo, porque os players só acham a legenda sozinhos
+assim. O **modelo de transcrição** fica em `%LOCALAPPDATA%\Baixador\modelos`; para
+liberar o espaço, é só apagar essa pasta (ele é baixado de novo se precisar).
 
 ## Problemas comuns
 
@@ -305,6 +395,20 @@ aspas.
 
 **O Chrome ou o Edge não funcionam com `--cookies-navegador`.** Esses navegadores
 protegem os cookies de um jeito que costuma falhar. Prefira o Firefox.
+
+**A legenda diz "não achei fala nesse vídeo".** O programa pula os trechos sem voz,
+e em vídeos só com música não sobra nada. Se o vídeo tem fala, mas com muito barulho
+ou música alta por cima, tente a precisão **Mais precisa** (`-m medium` no
+terminal).
+
+**A legenda saiu no idioma errado ou com muitos erros.** Escolha o idioma da fala em
+vez de "Detectar sozinho" (`-l pt` no terminal) e, se ainda errar muito, use a
+precisão **Mais precisa**.
+
+**A legenda demora muito ou o computador fica lento.** A transcrição usa o
+processador inteiro e cerca de 1 GB de memória, e leva mais ou menos o tempo do
+vídeo na precisão **Rápida** (a **Mais precisa** leva bem mais). Feche outros
+programas pesados enquanto ela roda.
 
 ## Uso responsável
 

@@ -25,7 +25,7 @@
   </header>
 
   <main>
-    <!-- ─── Pedido: link da internet ou vídeo do computador ─────────────────────── -->
+    <!-- ─── Pedido: link da internet, ou vídeo do computador (áudio ou legenda) ─── -->
     <section class="pedido cartao">
       <div id="abas" class="abas" role="tablist">
         <button id="aba-internet" class="aba" data-aba="internet" role="tab"
@@ -36,11 +36,16 @@
         <button id="aba-computador" class="aba" data-aba="computador" role="tab"
                 aria-controls="painel-computador" aria-selected="false">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/></svg>
-          Converter vídeo do computador
+          Converter em áudio
+        </button>
+        <button id="aba-legenda" class="aba" data-aba="legenda" role="tab"
+                aria-controls="painel-legenda" aria-selected="false">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 15h4M13.5 15H17M7 11.5h2.5M12 11.5h5"/></svg>
+          Legendar vídeo
         </button>
       </div>
 
-      <!-- as duas abas ficam no mesmo lugar (veja .paineis no estilo.css) -->
+      <!-- as três abas ficam no mesmo lugar (veja .paineis no estilo.css) -->
       <div class="paineis">
         <!-- ─── Aba 1: link da internet ─────────────────────────────────────────── -->
         <div id="painel-internet" class="painel" role="tabpanel"
@@ -115,8 +120,7 @@
         <!-- ─── Aba 2: vídeo do computador vira áudio ───────────────────────────── -->
         <div id="painel-computador" class="painel" role="tabpanel"
              aria-labelledby="aba-computador" hidden>
-          <div id="area-soltar" class="area-soltar"
-               title="Escolher vídeos do computador">
+          <div class="area-soltar" title="Escolher vídeos do computador">
             <div class="icone-soltar">
               <svg viewBox="0 0 24 24"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 14.5v2A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5v-2"/></svg>
             </div>
@@ -144,6 +148,48 @@
             </label>
             <p class="ajuda">O áudio vai para a pasta dos downloads. O vídeo não
               muda.</p>
+          </div>
+        </div>
+
+        <!-- ─── Aba 3: vídeo do computador ganha legenda ────────────────────────── -->
+        <div id="painel-legenda" class="painel" role="tabpanel"
+             aria-labelledby="aba-legenda" hidden>
+          <div class="area-soltar" title="Escolher vídeos para legendar">
+            <div class="icone-soltar">
+              <svg viewBox="0 0 24 24"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 14.5v2A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5v-2"/></svg>
+            </div>
+            <div class="texto-soltar">
+              <strong>Arraste os vídeos para cá</strong>
+              <span>A fala vira legenda, num arquivo .srt ao lado do vídeo</span>
+            </div>
+            <button class="botao-principal">
+              <svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>
+              Escolher vídeos...
+            </button>
+          </div>
+
+          <div class="linha-conversao">
+            <label class="seletor">
+              <span>Precisão</span>
+              <!-- as opções vêm do Python (dizem quanto baixa, se ainda não baixou) -->
+              <select id="modelo-legenda"></select>
+            </label>
+            <label class="seletor">
+              <span>Idioma da fala</span>
+              <select id="idioma-legenda">
+                <option value="auto">Detectar sozinho</option>
+                <option value="pt">Português</option>
+                <option value="en">Inglês</option>
+                <option value="es">Espanhol</option>
+              </select>
+            </label>
+            <label class="marcador" title="O arquivo .srt também é salvo">
+              <input id="embutir-legenda" type="checkbox">
+              <span>Embutir no vídeo</span>
+            </label>
+            <p class="ajuda">A transcrição é feita no seu computador, sem internet, e
+              leva mais ou menos o tempo do vídeo. Na primeira vez, o programa baixa
+              o modelo de transcrição.</p>
           </div>
         </div>
       </div>
@@ -178,6 +224,12 @@
           <p><strong>Arraste um vídeo para a janela.</strong></p>
           <p>Ele vira áudio com o mesmo nome, na pasta dos downloads. Também troca o
              formato de músicas.</p>
+        </div>
+        <div id="vazio-legenda" hidden>
+          <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 15h4M13.5 15H17M7 11.5h2.5M12 11.5h5"/></svg>
+          <p><strong>Arraste um vídeo para a janela.</strong></p>
+          <p>A fala dele vira um arquivo .srt ao lado do vídeo. Players como o VLC
+             mostram a legenda sozinhos.</p>
         </div>
       </div>
     </section>
@@ -249,7 +301,7 @@
   <div id="soltar-aqui" class="soltar-aqui" hidden>
     <div class="soltar-caixa">
       <svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>
-      <strong>Solte para converter em áudio</strong>
+      <strong id="soltar-titulo">Solte para converter em áudio</strong>
       <span id="soltar-formato"></span>
     </div>
   </div>

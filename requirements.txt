@@ -10,5 +10,9 @@ imageio-ffmpeg
 # a janela do baixador.py (usa o Edge WebView2, que já vem no Windows)
 pywebview
 
+# transcreve a fala para legendas (legendar.py); o modelo, de 464 MB, é baixado na
+# primeira vez que legenda um vídeo
+faster-whisper
+
 # Para gerar o programa empacotado (empacotar.py), instale também:
 #   python -m pip install pyinstaller

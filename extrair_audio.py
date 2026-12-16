@@ -24,7 +24,7 @@ Onde ficam os arquivos:
     baixar_video.py já vêm com capa).
 
 Para baixar direto em MP3, sem guardar o vídeo: python baixar_video.py "URL" --mp3
-Com janela: aba "Converter vídeo do computador" do Baixador (python baixador.py).
+Com janela: aba "Converter em áudio" do Baixador (python baixador.py).
 
 Instalação (uma vez só):
     python -m pip install -U imageio-ffmpeg
