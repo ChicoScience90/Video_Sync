@@ -53,7 +53,7 @@ from atualizacao import PASTA_DO_APP
 # Configurações
 # ──────────────────────────────────────────────────────────────────────────────────────
 
-VERSAO = "1.2.0"
+VERSAO = "1.3.0"
 
 # no programa empacotado, os arquivos que vêm junto ficam em sys._MEIPASS
 PASTA_DO_PROGRAMA = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))

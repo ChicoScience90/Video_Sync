@@ -156,7 +156,7 @@ nos Releases.
 
 Para lançar uma versão nova:
 
-1. Mude o `VERSAO` no `baixador.py` (por exemplo, de `1.2.0` para `1.3.0`).
+1. Mude o `VERSAO` no `baixador.py` (por exemplo, de `1.3.0` para `1.4.0`).
 2. Rode os testes com `python -m unittest` (não precisa instalar nada; eles não
    usam a internet). Depois gere o zip de novo com `python empacotar.py` e teste o
    `Baixador.exe` extraído, seguindo a [lista de testes à mão](#lista-de-testes-à-mão).
@@ -164,7 +164,7 @@ Para lançar uma versão nova:
    main** e depois em **Push origin**.
 4. Na [página do repositório](https://github.com/ChicoScience90/Video_Sync), clique
    em **Releases** → **Draft a new release**, crie uma tag com a versão (por exemplo
-   `v1.3.0`), anexe o `Baixador.zip` e publique.
+   `v1.4.0`), anexe o `Baixador.zip` e publique.
 
 Quem já usa o programa apaga a pasta velha e extrai a nova: os downloads e as
 configurações ficam em outras pastas, então nada se perde.
