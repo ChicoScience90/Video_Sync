@@ -156,7 +156,7 @@ nos Releases.
 
 Para lançar uma versão nova:
 
-1. Mude o `VERSAO` no `baixador.py` (por exemplo, de `1.3.0` para `1.4.0`).
+1. Mude o `VERSAO` no `baixador.py` (por exemplo, de `1.3.1` para `1.4.0`).
 2. Rode os testes com `python -m unittest` (não precisa instalar nada; eles não
    usam a internet). Depois gere o zip de novo com `python empacotar.py` e teste o
    `Baixador.exe` extraído, seguindo a [lista de testes à mão](#lista-de-testes-à-mão).
@@ -188,6 +188,7 @@ Como o programa é feito:
 Antes de publicar uma versão, abra o `Baixador.exe` extraído do zip e confira:
 
 - [ ] um link do YouTube baixa em vídeo e em MP3;
+- [ ] um link de uma série da Netflix mostra a mensagem do DRM e não baixa nada;
 - [ ] um vídeo arrastado na aba **Converter em áudio** vira MP3;
 - [ ] um vídeo com fala em português, na aba **Legendar vídeo**, ganha o `.srt`;
 - [ ] com **Legenda em** Português, um vídeo falado em inglês ganha o `.srt` em
@@ -416,6 +417,12 @@ python baixar_video.py --atualizar
 sua rede fez muitos acessos seguidos. Espere um pouco e tente de novo, ou use o login
 do navegador: no programa com janela, nas configurações; nos scripts, com
 `--cookies-navegador firefox`. Deixe o navegador fechado enquanto baixa.
+
+**"Esse site protege o conteúdo contra cópia (DRM)".** É o caso da Netflix, HBO Max,
+Disney+, Prime Video, Apple TV+, Paramount+, Crunchyroll, Spotify, Deezer e outros
+serviços de streaming: o vídeo ou a música chega criptografado, e só o aplicativo
+oficial abre. Não dá para baixar deles, nem com o login de quem assina. Para ver ou
+ouvir sem internet, use o download do próprio aplicativo.
 
 **"O Windows protegeu o computador" ao abrir o `Baixador.exe`.** Clique em **Mais
 informações** → **Executar assim mesmo**. É um alerta comum com programas novos que

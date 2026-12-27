@@ -42,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 
@@ -59,6 +60,15 @@ NAVEGADORES = [
     "brave", "chrome", "chromium", "edge", "firefox",
     "opera", "safari", "vivaldi", "whale",
 ]
+
+# Serviços de streaming protegidos contra cópia (DRM), recusados antes de baixar. O
+# yt-dlp já recusa vários (Disney+, Paramount+, Spotify...); aqui ficam os que ele
+# deixa passar. Num link da Netflix, por exemplo, ele baixa o trailer que aparece na
+# página e termina como se tivesse dado certo.
+SITES_COM_DRM = (
+    "netflix.com", "hbomax.com", "max.com", "primevideo.com", "music.apple.com",
+)
+ERRO_DRM = "site protegido por DRM."
 
 # Nome do arquivo = título do vídeo. Vídeos de playlist vão para uma pasta com o nome
 # dela e ganham o número na frente ("003 - "). Um vídeo avulso fica na pasta "." (ou
@@ -133,10 +143,24 @@ def limpar(mensagem: str) -> str:
     return re.sub(r"^(ERROR|WARNING):\s*", "", mensagem)
 
 
+def host_do_link(url: str) -> str:
+    """'https://www.youtube.com/watch?v=...' -> 'youtube.com'"""
+    if "://" not in url:
+        url = "https://" + url
+    host = urllib.parse.urlsplit(url).hostname or ""
+    return re.sub(r"^(www|m)\.", "", host)
+
+
+def tem_drm(url: str) -> bool:
+    """O link é de um dos SITES_COM_DRM? (play.hbomax.com conta como hbomax.com)"""
+    host = host_do_link(url)
+    return any(host == site or host.endswith("." + site) for site in SITES_COM_DRM)
+
+
 def tipo_do_erro(erro: str) -> str:
     """Classifica a mensagem de erro (que vem em inglês) para escolher a dica.
 
-    Devolve "trecho", "login", "link", "indisponivel" ou "outro".
+    Devolve "trecho", "login", "link", "drm", "indisponivel" ou "outro".
     """
     texto = erro.lower()
     pediu_login = (
@@ -153,6 +177,8 @@ def tipo_do_erro(erro: str) -> str:
         return "login"
     if "unsupported url" in texto or "not a valid url" in texto:
         return "link"
+    if re.search(r"\bdrm\b", texto):
+        return "drm"
     if any(palavra in texto for palavra in indisponivel):
         return "indisponivel"
     return "outro"
@@ -170,6 +196,10 @@ DICAS = {
     "link": (
         "confira se você copiou o endereço completo do vídeo "
         "(começando com https://)."
+    ),
+    "drm": (
+        "esse site protege o conteúdo contra cópia (DRM), então não dá para baixar, "
+        "nem com o seu login. Para ver sem internet, use o aplicativo oficial."
     ),
     "indisponivel": (
         "o vídeo pode ser privado, ter sido apagado "
@@ -627,10 +657,17 @@ def adicionar_posprocessadores(
         ydl.add_post_processor(criar_capa_pp(yt_dlp)(ydl), when="post_process")
 
 
+def recusar_drm(url: str, yt_dlp) -> None:
+    """Para com erro, antes de baixar, se o link é de um dos SITES_COM_DRM."""
+    if tem_drm(url):
+        raise yt_dlp.utils.DownloadError(ERRO_DRM)
+
+
 def baixar_um(ydl, url: str, tela: Tela, yt_dlp) -> bool:
     """Baixa um link (vídeo ou playlist). Devolve False se algo deu erro."""
     tela.erro_mostrado, tela.ultimo_erro = False, ""
     try:
+        recusar_drm(url, yt_dlp)
         ydl.download([url])
     except yt_dlp.utils.DownloadError as erro:
         if not tela.erro_mostrado:

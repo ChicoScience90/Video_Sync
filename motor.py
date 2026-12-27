@@ -25,7 +25,6 @@ import re
 import subprocess
 import threading
 import time
-import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,7 +33,7 @@ import baixar_gif
 import baixar_video
 import extrair_audio
 import legendar
-from baixar_video import Tela, formatar_tempo, tipo_do_erro
+from baixar_video import Tela, formatar_tempo, host_do_link, tipo_do_erro
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────
@@ -75,6 +74,10 @@ DICAS = {
         "ou use o login do navegador nas configurações (botão de ajustes, no alto)."
     ),
     "link": "Confira se o link foi copiado inteiro (começando com https://).",
+    "drm": (
+        "Esse site protege o conteúdo contra cópia (DRM), então não dá para baixar, "
+        "nem com o seu login. Para ver sem internet, use o aplicativo oficial."
+    ),
     "indisponivel": (
         "O vídeo pode ser privado, ter sido apagado ou estar bloqueado no Brasil."
     ),
@@ -97,14 +100,6 @@ class Cancelado(Exception):
 # ──────────────────────────────────────────────────────────────────────────────────────
 # Funções de apoio
 # ──────────────────────────────────────────────────────────────────────────────────────
-
-def host_do_link(url: str) -> str:
-    """'https://www.youtube.com/watch?v=...' -> 'youtube.com'"""
-    if "://" not in url:
-        url = "https://" + url
-    host = urllib.parse.urlsplit(url).hostname or ""
-    return re.sub(r"^(www|m)\.", "", host)
-
 
 def eh_do_giphy(url: str) -> bool:
     host = host_do_link(url)
@@ -657,6 +652,7 @@ class Motor:
             opcoes["js_runtimes"] = {"deno": {"path": self.deno}}
 
         try:
+            baixar_video.recusar_drm(tarefa.url, yt_dlp)
             with yt_dlp.YoutubeDL(opcoes) as ydl:
                 baixar_video.adicionar_posprocessadores(
                     ydl, args, tela, self.ffmpeg, yt_dlp
@@ -688,6 +684,9 @@ class Motor:
         tipo = tipo_do_erro(erro)
         if "cookie" in erro.lower() and self.navegador:
             tipo = "cookies"
+        if tipo == "drm":
+            # a dica já explica tudo; o texto do yt-dlp, em inglês, só confundiria
+            erro = ""
         self.mudar(
             tarefa, estado=ERRO, progresso=None, detalhe="",
             erro=maiuscula(erro), dica=DICAS[tipo],

@@ -1,7 +1,8 @@
-"""Testes da tarefa de legenda no motor.py e das opções novas no baixador.py."""
+"""Testes das tarefas do motor.py (legenda e DRM) e das opções do baixador.py."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -193,6 +194,32 @@ class TestMotorLegendar(unittest.TestCase):
         self.video.unlink()
         tarefa = self.legendar(lambda *a: self.fail("não devia transcrever"))
         self.assertEqual(tarefa.estado, motor.ERRO)
+
+
+# ──────────────────────────────────────────────────────────────────────────────────────
+# Motor._baixar_video com links protegidos (nada disso usa a internet)
+# ──────────────────────────────────────────────────────────────────────────────────────
+
+@unittest.skipUnless(importlib.util.find_spec("yt_dlp"), "precisa do yt-dlp instalado")
+class TestMotorComDrm(unittest.TestCase):
+    def test_mostra_so_a_dica_em_portugues(self):
+        import yt_dlp
+
+        # se a recusa quebrar, o teste falha em vez de baixar algo de verdade
+        sem_internet = mock.patch.object(yt_dlp.YoutubeDL, "urlopen",
+                                         side_effect=OSError("usou a internet"))
+        # o primeiro é recusado por nós, e o segundo pelo próprio yt-dlp
+        for url in ("https://www.netflix.com/title/80057281",
+                    "https://www.disneyplus.com/play/x"):
+            with self.subTest(url=url), sem_internet:
+                m = motor.Motor.__new__(motor.Motor)
+                m.ffmpeg = m.deno = m.navegador = None
+                m.versao, m._trava = 0, motor.threading.RLock()
+                tarefa = motor.Tarefa(id=1, url=url, tipo="video", pasta="")
+                m._baixar_video(tarefa)
+                self.assertEqual(tarefa.estado, motor.ERRO)
+                self.assertEqual(tarefa.dica, motor.DICAS["drm"])
+                self.assertEqual(tarefa.erro, "")
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────
