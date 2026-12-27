@@ -675,9 +675,11 @@ function textoConcluido(t) {
     if (t.erros) texto += ` · ${t.erros} com erro`;
     return texto;
   }
-  // o áudio pode ganhar um "(2)" no nome, se já houver outro igual na pasta
+  // o arquivo pode ganhar um "(2)" no nome, se já houver outro igual na pasta
   if (t.tipo === "converter") return `Pronto · ${t.arquivo}`;
-  return t.ja_existiam ? "Já estava baixado" : "Pronto";
+  const numerado = / \(\d+\)\.\w+$/.test(t.arquivo);
+  const texto = t.ja_existiam ? "Já estava baixado" : "Pronto";
+  return numerado ? `${texto} · ${t.arquivo}` : texto;
 }
 
 function desenharAcoes(acoes, t) {

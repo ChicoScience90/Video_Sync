@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import http.server
 import importlib.util
 import json
@@ -15,6 +14,7 @@ from unittest import mock
 
 import baixador
 import baixar_video
+import extrair_audio
 import legendar
 import motor
 from legendar import ErroLegenda, Segmento
@@ -235,67 +235,136 @@ class TestMotorComDrm(unittest.TestCase):
 # Motor._baixar_video de verdade, com um vídeo servido pelo próprio computador
 # ──────────────────────────────────────────────────────────────────────────────────────
 
-class ServidorCalado(http.server.SimpleHTTPRequestHandler):
+class SiteDeMentira(http.server.BaseHTTPRequestHandler):
+    """Cada página tem um vídeo diferente, todos com o mesmo título.
+
+    /curto é a página do vídeo /curto.mp4. Como nos sites de verdade, dá para pedir só
+    o fim do arquivo, que é como o yt-dlp continua um download interrompido.
+    """
+
+    def do_GET(self):
+        nome = self.path.strip("/")
+        if not nome.endswith(".mp4"):
+            endereco = f"http://127.0.0.1:{self.server.server_port}/{nome}.mp4"
+            video = {"@context": "https://schema.org", "@type": "VideoObject",
+                     "name": "Video by fulano", "contentUrl": endereco,
+                     "duration": f"PT{DURACOES[nome]}S"}
+            pagina = f'<script type="application/ld+json">{json.dumps(video)}</script>'
+            self.responder(200, "text/html", pagina.encode())
+            return
+
+        dados = (self.server.pasta / nome).read_bytes()
+        comeco = int(self.headers.get("Range", "bytes=0-")[6:].split("-")[0])
+        self.server.pedidos.append((nome, comeco))
+        faixa = {"Content-Range": f"bytes {comeco}-{len(dados) - 1}/{len(dados)}"}
+        # "a internet caiu": manda só até a metade do vídeo
+        limite = len(dados) // 2 if self.server.internet_ruim else len(dados)
+        self.responder(206 if comeco else 200, "video/mp4", dados[comeco:],
+                       faixa if comeco else {}, max(limite - comeco, 0))
+
+    def responder(self, codigo, tipo, dados, cabecalhos={}, enviar=None):
+        self.send_response(codigo)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(dados)))
+        for nome, valor in cabecalhos.items():
+            self.send_header(nome, valor)
+        self.end_headers()
+        self.wfile.write(dados[:enviar])
+
     def log_message(self, *args):
         pass
 
 
-@unittest.skipUnless(TEM_YT_DLP and FFMPEG, "precisa do yt-dlp e do ffmpeg")
-class TestMotorBaixando(unittest.TestCase):
-    """O link entrega imagem e som num arquivo só, como fazem vários sites."""
+# vídeos do SiteDeMentira e a duração de cada um, em segundos
+DURACOES = {"curto": 1, "outro_curto": 1, "longo": 4}
 
+
+@unittest.skipUnless(TEM_YT_DLP and FFMPEG, "precisa do yt-dlp e do ffmpeg")
+class ComSiteDeMentira(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         origem = tempfile.TemporaryDirectory()
         cls.addClassCleanup(origem.cleanup)
-        subprocess.run(
-            [FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=d=1:s=64x64",
-             "-f", "lavfi", "-i", "sine=d=1", str(Path(origem.name) / "clipe.mp4")],
-            check=True,
-        )
-        pedidos = functools.partial(ServidorCalado, directory=origem.name)
-        servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), pedidos)
-        threading.Thread(target=servidor.serve_forever, daemon=True).start()
-        cls.addClassCleanup(servidor.server_close)
-        cls.addClassCleanup(servidor.shutdown)
-        cls.link = f"http://127.0.0.1:{servidor.server_port}/clipe.mp4"
+        for nome, duracao in DURACOES.items():
+            subprocess.run(
+                [FFMPEG, "-loglevel", "error",
+                 "-f", "lavfi", "-i", f"testsrc=d={duracao}:s=64x64",
+                 "-f", "lavfi", "-i", f"sine=d={duracao}",
+                 str(Path(origem.name) / f"{nome}.mp4")],
+                check=True,
+            )
+        cls.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SiteDeMentira)
+        cls.site.pasta = Path(origem.name)
+        threading.Thread(target=cls.site.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.site.server_close)
+        cls.addClassCleanup(cls.site.shutdown)
 
     def setUp(self):
         temporaria = tempfile.TemporaryDirectory()
         self.addCleanup(temporaria.cleanup)
         self.pasta = Path(temporaria.name)
+        self.site.pedidos = []
+        self.site.internet_ruim = False
 
-    def tarefa(self, tipo: str) -> motor.Tarefa:
-        return motor.Tarefa(id=1, url=self.link, tipo=tipo, pasta=str(self.pasta))
+    def tarefa(self, pagina: str, tipo: str = "video") -> motor.Tarefa:
+        link = f"http://127.0.0.1:{self.site.server_port}/{pagina}"
+        return motor.Tarefa(id=1, url=link, tipo=tipo, pasta=str(self.pasta))
 
-    def baixar(self, tarefa: motor.Tarefa) -> motor.Tarefa:
+    def baixar(self, pagina: str, tipo: str = "video") -> motor.Tarefa:
+        return self.rodar(self.tarefa(pagina, tipo))
+
+    def rodar(self, tarefa: motor.Tarefa) -> motor.Tarefa:
         motor_sem_fila(FFMPEG)._baixar_video(tarefa)
         return tarefa
 
     def na_pasta(self) -> list[str]:
         return sorted(arquivo.name for arquivo in self.pasta.iterdir())
 
+    def duracoes(self) -> dict[str, int]:
+        """A duração mostra qual dos vídeos está em cada arquivo."""
+        return {
+            nome: round(extrair_audio.analisar(FFMPEG, self.pasta / nome).duracao)
+            for nome in self.na_pasta()
+        }
+
+
+class TestMotorBaixando(ComSiteDeMentira):
+    """O link entrega imagem e som num arquivo só, como fazem vários sites."""
+
     def test_mp3_nao_apaga_o_video_do_mesmo_link(self):
-        self.baixar(self.tarefa("video"))
-        video = (self.pasta / "clipe.mp4").read_bytes()
-        tarefa = self.baixar(self.tarefa("audio"))
-        self.assertEqual(self.na_pasta(), ["clipe.mp3", "clipe.mp4"])
-        self.assertEqual((self.pasta / "clipe.mp4").read_bytes(), video)
+        self.baixar("curto.mp4")
+        video = (self.pasta / "curto.mp4").read_bytes()
+        tarefa = self.baixar("curto.mp4", "audio")
+        self.assertEqual(self.na_pasta(), ["curto.mp3", "curto.mp4"])
+        self.assertEqual((self.pasta / "curto.mp4").read_bytes(), video)
         # o vídeo já existia, mas o MP3 é novo: "Pronto", e não "Já estava baixado"
         self.assertEqual((tarefa.estado, tarefa.ja_existiam), (motor.CONCLUIDO, 0))
 
     def test_mp3_sozinho_nao_deixa_sobras(self):
-        self.baixar(self.tarefa("audio"))
-        self.assertEqual(self.na_pasta(), ["clipe.mp3"])
+        self.baixar("curto.mp4", "audio")
+        self.assertEqual(self.na_pasta(), ["curto.mp3"])
         # de novo, o mesmo MP3: aí sim já estava baixado
-        self.assertEqual(self.baixar(self.tarefa("audio")).ja_existiam, 1)
-        self.assertEqual(self.na_pasta(), ["clipe.mp3"])
+        self.assertEqual(self.baixar("curto.mp4", "audio").ja_existiam, 1)
+        self.assertEqual(self.na_pasta(), ["curto.mp3"])
+
+    def test_cancelar_um_video_ja_baixado_nao_apaga_ele(self):
+        self.baixar("curto.mp4")
+        tarefa = self.tarefa("curto.mp4")
+
+        def cancelar(tela, d):
+            # a pessoa clicou em Cancelar nas etapas finais (só elas têm o arquivo)
+            tarefa.cancelar = "filepath" in d["info_dict"]
+
+        with mock.patch.object(motor.Tela, "ao_processar", cancelar):
+            self.rodar(tarefa)
+        self.assertEqual(tarefa.estado, motor.CANCELADO)
+        self.assertEqual(self.na_pasta(), ["curto.mp4"])
 
     def test_cancelar_a_conversao_nao_apaga_o_video(self):
         from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP
 
-        self.baixar(self.tarefa("video"))
-        tarefa = self.tarefa("audio")
+        self.baixar("curto.mp4")
+        tarefa = self.tarefa("curto.mp4", "audio")
         converter = FFmpegExtractAudioPP.run_ffmpeg
 
         def cancelar_no_meio(*args):
@@ -303,9 +372,123 @@ class TestMotorBaixando(unittest.TestCase):
             return converter(*args)
 
         with mock.patch.object(FFmpegExtractAudioPP, "run_ffmpeg", cancelar_no_meio):
-            self.baixar(tarefa)
+            self.rodar(tarefa)
         self.assertEqual(tarefa.estado, motor.CANCELADO)
-        self.assertIn("clipe.mp4", self.na_pasta())
+        self.assertIn("curto.mp4", self.na_pasta())
+
+
+class TestTitulosIguais(ComSiteDeMentira):
+    """Vídeos diferentes com o mesmo título, como acontece no Instagram."""
+
+    PRIMEIRO, SEGUNDO = "Video by fulano.mp4", "Video by fulano (2).mp4"
+
+    def test_ficam_os_dois(self):
+        self.baixar("curto")
+        tarefa = self.baixar("longo")
+        self.assertEqual((tarefa.estado, tarefa.ja_existiam), (motor.CONCLUIDO, 0))
+        self.assertEqual(Path(tarefa.arquivos[0]).name, self.SEGUNDO)
+        self.assertEqual(self.duracoes(), {self.PRIMEIRO: 1, self.SEGUNDO: 4})
+
+    def test_ficam_os_dois_mesmo_com_a_mesma_duracao(self):
+        paginas = ("curto", "outro_curto")
+        for pagina in paginas:
+            self.assertEqual(self.baixar(pagina).ja_existiam, 0)
+        for pagina, nome in zip(paginas, (self.PRIMEIRO, self.SEGUNDO)):
+            link = extrair_audio.analisar(FFMPEG, self.pasta / nome).link
+            self.assertEqual(link, self.tarefa(pagina).url)
+
+    def test_pedir_de_novo_nao_baixa_outra_vez(self):
+        for pagina in ("curto", "longo"):
+            self.baixar(pagina)
+        for pagina, nome in (("curto", self.PRIMEIRO), ("longo", self.SEGUNDO)):
+            tarefa = self.baixar(pagina)
+            self.assertEqual(tarefa.ja_existiam, 1)
+            self.assertEqual(Path(tarefa.arquivos[0]).name, nome)
+        self.assertEqual(self.duracoes(), {self.PRIMEIRO: 1, self.SEGUNDO: 4})
+
+    def test_o_mp3_e_o_video_ficam_com_o_mesmo_numero(self):
+        pasta = self.pasta
+        for ordem in (("video", "audio"), ("audio", "video")):
+            with self.subTest(ordem=ordem):
+                self.pasta = pasta / ordem[0]
+                self.baixar("curto")
+                for tipo in ordem:
+                    self.baixar("longo", tipo)
+                self.assertEqual(self.duracoes(), {
+                    self.PRIMEIRO: 1, self.SEGUNDO: 4, "Video by fulano (2).mp3": 4,
+                })
+
+    def test_download_interrompido_nao_continua_com_outro_video(self):
+        self.site.internet_ruim = True
+        self.assertEqual(self.baixar("curto").estado, motor.ERRO)
+
+        self.site.internet_ruim = False
+        self.site.pedidos.clear()
+        self.baixar("longo")
+        self.assertIn(("longo.mp4", 0), self.site.pedidos)  # baixou desde o começo
+
+        # o interrompido continua de onde parou, e não sobra nenhum resto
+        self.baixar("curto")
+        nome, comeco = self.site.pedidos[-1]
+        self.assertEqual(nome, "curto.mp4")
+        self.assertGreater(comeco, 0)
+        self.assertEqual(self.duracoes(), {self.PRIMEIRO: 4, self.SEGUNDO: 1})
+
+    def test_cancelar_nao_mexe_no_outro(self):
+        self.baixar("curto")
+        video = (self.pasta / self.PRIMEIRO).read_bytes()
+        tarefa = self.tarefa("longo")
+
+        def cancelar_no_fim(tela, d):
+            tarefa.cancelar = d["status"] == "finished"  # a pessoa clicou em Cancelar
+
+        with mock.patch.object(motor.Tela, "ao_processar", cancelar_no_fim):
+            self.rodar(tarefa)
+        self.assertEqual(tarefa.estado, motor.CANCELADO)
+        self.assertEqual(self.na_pasta(), [self.PRIMEIRO])
+        self.assertEqual((self.pasta / self.PRIMEIRO).read_bytes(), video)
+
+    def como_se_fosse_antigo(self, link: str) -> None:
+        """Deixa o primeiro arquivo como os da versão 1.3.0: sem o código, só o link."""
+        arquivo = self.pasta / self.PRIMEIRO
+        novo = arquivo.with_name("novo.mp4")
+        subprocess.run(
+            [FFMPEG, "-loglevel", "error", "-i", str(arquivo), "-c", "copy",
+             "-metadata", f"comment={link}", "-metadata", "keywords=", str(novo)],
+            check=True,
+        )
+        novo.replace(arquivo)
+
+    def test_video_baixado_por_uma_versao_antiga(self):
+        self.baixar("curto")
+        self.como_se_fosse_antigo(self.tarefa("curto").url)
+        self.assertEqual(self.baixar("curto").ja_existiam, 1)
+        self.assertEqual(self.na_pasta(), [self.PRIMEIRO])
+
+    def test_link_trocado_por_uma_versao_antiga(self):
+        # até a 1.3.0, pedir o segundo só gravava o link dele no arquivo do primeiro
+        self.baixar("curto")
+        self.como_se_fosse_antigo(self.tarefa("longo").url)
+        self.assertEqual(self.baixar("longo").ja_existiam, 0)
+        self.assertEqual(self.duracoes(), {self.PRIMEIRO: 1, self.SEGUNDO: 4})
+
+    def test_versao_antiga_e_site_que_nao_informa_a_duracao(self):
+        # como o Instagram: não dá para saber se o link está certo, então baixa de novo
+        self.baixar("longo.mp4")
+        (self.pasta / "longo.mp4").rename(self.pasta / self.PRIMEIRO)
+        self.como_se_fosse_antigo(self.tarefa("longo.mp4").url)
+        (self.pasta / self.PRIMEIRO).rename(self.pasta / "longo.mp4")
+        for ja_existiam in (0, 1):  # uma vez só: o novo já tem o código
+            self.assertEqual(self.baixar("longo.mp4").ja_existiam, ja_existiam)
+        self.assertEqual(self.na_pasta(), ["longo (2).mp4", "longo.mp4"])
+
+    def test_arquivo_que_nao_veio_do_programa_fica_como_esta(self):
+        self.baixar("curto")
+        self.como_se_fosse_antigo("")
+        arquivo = (self.pasta / self.PRIMEIRO).read_bytes()
+        self.baixar("curto")
+        self.assertEqual(self.na_pasta(), [self.SEGUNDO, self.PRIMEIRO])
+        self.assertEqual((self.pasta / self.PRIMEIRO).read_bytes(), arquivo)
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────

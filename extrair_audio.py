@@ -139,6 +139,8 @@ class Analise(NamedTuple):
     codec: str | None      # codec da 1ª faixa de áudio (None = vídeo sem áudio)
     duracao: float | None  # em segundos
     capa: int | None       # número da faixa com a capa (imagem embutida), se houver
+    link: str | None       # de onde o arquivo foi baixado (o baixar_video.py grava)
+    codigo: str | None     # código do vídeo no site (também do baixar_video.py)
 
 
 def analisar(ffmpeg: str, arquivo: Path) -> Analise:
@@ -152,6 +154,8 @@ def analisar(ffmpeg: str, arquivo: Path) -> Analise:
     codec   = re.search(r"Stream #\d+:\d+\S*: Audio: (\w+)", saida)
     capa    = re.search(r"Stream #0:(\d+)\S*: Video: .*\(attached pic\)", saida)
     duracao = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", saida)
+    link    = re.search(r"^\s+(?:comment|purl)\s*: (https?://\S+)", saida, re.M | re.I)
+    codigo  = re.search(r"^\s+keywords\s*: baixador-(\w+)", saida, re.M | re.I)
 
     segundos = None
     if duracao:
@@ -163,6 +167,8 @@ def analisar(ffmpeg: str, arquivo: Path) -> Analise:
         codec=codec[1] if codec else None,
         duracao=segundos,
         capa=int(capa[1]) if capa else None,
+        link=link[1] if link else None,
+        codigo=codigo[1] if codigo else None,
     )
 
 

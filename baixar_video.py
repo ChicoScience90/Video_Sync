@@ -28,6 +28,8 @@ Onde ficam os arquivos:
     qualidade nesse formato (no YouTube, até 1080p); para 4K use -q 2160.
     A miniatura do vídeo vira a capa do arquivo, e título, autor e data vão junto.
     Playlists ganham uma subpasta com o nome delas, com os vídeos numerados.
+    Se a pasta já tiver outro vídeo com o mesmo título (no Instagram é comum), o novo
+    ganha um número: "Video by fulano (2).mp4".
 
 Instalação (uma vez só):
     python -m pip install -U "yt-dlp[default,deno]" imageio-ffmpeg
@@ -36,6 +38,7 @@ Instalação (uma vez só):
 from __future__ import annotations
 
 import argparse
+import itertools
 import os
 import re
 import shutil
@@ -43,7 +46,12 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import zlib
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import extrair_audio
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────
@@ -72,10 +80,12 @@ ERRO_DRM = "site protegido por DRM."
 
 # Nome do arquivo = título do vídeo. Vídeos de playlist vão para uma pasta com o nome
 # dela e ganham o número na frente ("003 - "). Um vídeo avulso fica na pasta "." (ou
-# seja, direto na pasta de destino).
+# seja, direto na pasta de destino). O fim do nome é escolhido na hora de baixar, para
+# não confundir vídeos com o mesmo título (veja a classe NomeDoArquivo).
 PASTA_DA_PLAYLIST  = "%(playlist_title,playlist_id|.)s/"
 NUMERO_NA_PLAYLIST = "%(playlist_index&{:03d} - |)s"
 TITULO             = "%(title,id).150B"
+FIM_DO_NOME        = "%(fim_do_nome|)s"
 
 # Mensagem de cada etapa depois do download (a chave é o nome do pós-processador).
 ETAPAS = {
@@ -300,6 +310,177 @@ def conferir_trecho(trecho: tuple[float, float | None]):
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────
+# Nome do arquivo (vídeos diferentes podem ter o mesmo título)
+# ──────────────────────────────────────────────────────────────────────────────────────
+
+def numeros() -> Iterator[str]:
+    """'', ' (2)', ' (3)'... (o fim do nome dos arquivos com o mesmo título)"""
+    yield ""
+    for numero in itertools.count(2):
+        yield f" ({numero})"
+
+
+def codigo_do_video(info: dict, formato: str | None = None) -> str:
+    """Um código curto, como '1a2b3c4d', que é sempre o mesmo para o mesmo vídeo."""
+    partes = [info.get("extractor_key"), info.get("id"), formato]
+    if info.get("extractor_key") == "Generic":
+        # site que o yt-dlp não conhece: o id pode ser só "video", e o link entra junto
+        partes.append(info.get("webpage_url"))
+    return f"{zlib.crc32(repr(partes).encode()):08x}"
+
+
+def duracao_confere(
+    info: dict, trecho: tuple[float, float | None] | None, duracao: float | None
+) -> bool:
+    """O arquivo tem a duração do vídeo (ou do trecho) pedido? Sem saber, False."""
+    esperada = info.get("duration")  # o Instagram, por exemplo, não informa
+    if not esperada or not duracao:
+        return False
+    if trecho:
+        inicio, fim = trecho
+        esperada = min(fim or esperada, esperada) - inicio
+    # os sites arredondam a duração
+    return abs(duracao - esperada) <= max(2, esperada * 0.02)
+
+
+def renomear(origem: Path, destino: Path) -> bool:
+    """Tenta por alguns segundos: o antivírus pode estar olhando o arquivo novo."""
+    for _ in range(20):
+        try:
+            origem.rename(destino)
+            return True
+        except FileNotFoundError:
+            return False
+        except OSError:
+            time.sleep(0.25)
+    return False
+
+
+class NomeDoArquivo:
+    """Escolhe o nome de cada arquivo sem confundir vídeos com o mesmo título.
+
+    Isso é comum: no Instagram, todos os vídeos de uma conta se chamam "Video by" e o
+    nome dela. Por isso:
+
+    - Enquanto é baixado, o arquivo tem um nome provisório, com um código do vídeo:
+      "Título [1a2b3c4d].mp4". Assim, um download que parou no meio só é continuado
+      pelo mesmo vídeo, e nunca por outro com o mesmo título.
+    - Pronto, ele fica só com o título. Se esse nome já for de outro vídeo, ganha um
+      número: "Título (2).mp4". Para saber de que vídeo é cada arquivo da pasta, o
+      código também vai gravado dentro dele, junto do título e do autor.
+
+    O que foi decidido vai nos campos "ja_na_pasta", "fim_do_nome" e "numero" do info.
+    """
+
+    def __init__(
+        self, ydl, trecho: tuple[float, float | None] | None, ffmpeg: str | None
+    ) -> None:
+        self.ydl    = ydl
+        self.trecho = trecho
+        self.ffmpeg = ffmpeg
+
+    def escolher(self, info: dict) -> None:
+        """Antes de baixar: vê se o vídeo já está na pasta e escolhe o nome dele."""
+        # o yt-dlp grava no arquivo tudo o que estiver em campos "meta_..."
+        info["meta_keywords"] = f"baixador-{codigo_do_video(info)}"
+
+        info["fim_do_nome"] = ""
+        arquivo  = Path(self.ydl.prepare_filename(info))
+        na_pasta = self.com_o_mesmo_titulo(arquivo, info)
+
+        # O yt-dlp aproveita o primeiro destes que encontrar. No MP3, o segundo é o
+        # arquivo de onde sai o som, que pode ser o vídeo do mesmo link.
+        extensao_final = self.ydl.params.get("final_ext")
+        aproveitaveis  = [f".{extensao_final}"] if extensao_final else []
+        aproveitaveis.append(arquivo.suffix)
+
+        for numero, arquivos in na_pasta.items():
+            achado = next((ext for ext in aproveitaveis if ext in arquivos), None)
+            if achado and arquivos[achado]:
+                info["ja_na_pasta"] = True
+                info["fim_do_nome"] = info["numero"] = numero
+                return
+
+        # o primeiro número que não é de outro vídeo; um mesmo vídeo, baixado em vídeo
+        # e em MP3, fica com o mesmo número nos dois
+        info["ja_na_pasta"] = False
+        info["numero"] = next(
+            numero for numero in numeros() if all(na_pasta.get(numero, {}).values())
+        )
+
+        # o Windows só aceita caminhos de até 260 letras: se o nome já é comprido, o
+        # código poderia não caber, e o arquivo é baixado direto com o nome definitivo
+        if len(str(arquivo.absolute())) > 200:
+            info["fim_do_nome"] = info["numero"]
+            return
+
+        # imagem e som num arquivo só: um pedaço de 480p não serve para o de 1080p
+        # (quando vêm separados, o yt-dlp já põe a qualidade no nome)
+        formato = None if info.get("requested_formats") else info.get("format_id")
+        info["fim_do_nome"] = f" [{codigo_do_video(info, formato)}]"
+
+    def com_o_mesmo_titulo(
+        self, arquivo: Path, info: dict
+    ) -> dict[str, dict[str, bool]]:
+        """Procura na pasta os arquivos com esse nome, com e sem número.
+
+        Devolve, para cada número e extensão, se o arquivo é mesmo deste vídeo:
+        {"": {".mp4": False}, " (2)": {".mp4": True, ".mp3": True}}
+        """
+        nome = re.compile(re.escape(arquivo.stem) + r"( \(\d+\))?(\.\w+)", re.I)
+        extensoes = {".mp4", ".mp3", arquivo.suffix}
+        try:
+            existentes = list(arquivo.parent.iterdir())
+        except OSError:  # a pasta ainda não existe
+            return {}
+
+        achados = {}
+        for existente in existentes:
+            partes = nome.fullmatch(existente.name)
+            if partes and partes[2].lower() in extensoes:
+                achados[existente] = (partes[1] or "", partes[2].lower())
+
+        # vários de uma vez: a conta favorita da pessoa pode ter centenas de vídeos
+        with ThreadPoolExecutor(max_workers=8) as grupo:
+            respostas = grupo.map(lambda achado: self.eh_deste_video(achado, info),
+                                  achados)
+            na_pasta: dict[str, dict[str, bool]] = {}
+            for (numero, extensao), resposta in zip(achados.values(), respostas):
+                na_pasta.setdefault(numero, {})[extensao] = resposta
+        return na_pasta
+
+    def eh_deste_video(self, arquivo: Path, info: dict) -> bool:
+        if not self.ffmpeg:
+            return True  # sem o ffmpeg não dá para ler o arquivo: vale o título
+        analise = extrair_audio.analisar(self.ffmpeg, arquivo)
+        if analise.codigo:
+            return analise.codigo == codigo_do_video(info)
+
+        # Até a versão 1.3.0 só o link era gravado, e às vezes no arquivo errado: um
+        # segundo vídeo com o mesmo título não era baixado, mas o link dele ia parar no
+        # arquivo do primeiro. Por isso a duração também precisa conferir; na dúvida, é
+        # melhor baixar de novo do que dizer que já estava baixado.
+        mesmo_link = analise.link == info.get("webpage_url")
+        return mesmo_link and duracao_confere(info, self.trecho, analise.duracao)
+
+    def concluir(self, info: dict) -> None:
+        """Depois da última etapa: troca o nome provisório pelo definitivo."""
+        if info["fim_do_nome"] == info["numero"]:  # já está com o nome certo
+            return
+
+        # o download pode ter demorado, então confere de novo se o nome está livre
+        provisorio = Path(info["filepath"])
+        titulo = provisorio.stem.removesuffix(info["fim_do_nome"])
+        opcoes = (
+            provisorio.with_name(titulo + numero + provisorio.suffix)
+            for numero in itertools.chain([info["numero"]], numeros())
+        )
+        definitivo = next(opcao for opcao in opcoes if not opcao.exists())
+        if renomear(provisorio, definitivo):
+            info["filepath"] = str(definitivo)
+
+
+# ──────────────────────────────────────────────────────────────────────────────────────
 # Pós-processadores (etapas que o yt-dlp roda antes e depois de cada download)
 # ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -324,7 +505,7 @@ def criar_audio_pp(tela: Tela):
 
     Depois de converter, o yt-dlp apaga o arquivo de onde tirou o som. Só que, em
     sites que entregam imagem e som juntos, esse arquivo pode ser o vídeo do mesmo
-    link, baixado antes: ele já está na pasta, com o mesmo nome, e é aproveitado.
+    link, baixado antes: ele já está na pasta e é aproveitado.
     """
     from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP
 
@@ -332,7 +513,7 @@ def criar_audio_pp(tela: Tela):
         def run(self, info):
             sobras, info = super().run(info)
             # só é sobra o que foi baixado agora; o que já estava na pasta fica
-            if sobras and not info.get("__real_download"):
+            if sobras and info["ja_na_pasta"]:
                 sobras = []
                 tela.ja_existia = False  # o vídeo já existia, mas o MP3 é novo
             return sobras, info
@@ -356,8 +537,7 @@ def criar_corte_mp3_pp(trecho: tuple[float, float | None]):
 
     class CortePP(FFmpegPostProcessor):
         def run(self, info):
-            # o arquivo já existia, então já foi cortado antes
-            if not info.get("__real_download"):
+            if info["ja_na_pasta"]:  # então já foi cortado antes
                 return [], info
 
             arquivo = info["filepath"]
@@ -438,10 +618,7 @@ class Tela:
     def debug(self, msg: str) -> None:
         msg = limpar(msg)
 
-        if "has already been downloaded" in msg:
-            self.ja_existia = True
-
-        elif playlist := re.match(r"\[download\] Downloading playlist: (.+)", msg):
+        if playlist := re.match(r"\[download\] Downloading playlist: (.+)", msg):
             self.escrever(f"  Playlist: {playlist[1]}")
 
         elif item := re.match(r"\[download\] Downloading item (\d+) of (\d+)", msg):
@@ -496,16 +673,11 @@ class Tela:
 
     def novo_video(self, info: dict) -> None:
         """Chamada antes de cada vídeo, mesmo quando ele já tinha sido baixado."""
-        self.ja_existia = False
+        self.ja_existia = info["ja_na_pasta"]
         self.etapas_mostradas.clear()
         self.escrever(f"  Título: {info.get('title') or info.get('id')}")
 
     def ao_baixar(self, d: dict) -> None:
-        # "baixando" quer dizer download de verdade, mesmo que outra parte do vídeo
-        # (a imagem ou o som) já estivesse pronta de uma tentativa anterior
-        if d["status"] == "downloading":
-            self.ja_existia = False
-
         # o yt-dlp avisa "terminou" também quando só encontrou o arquivo pronto
         if self.ja_existia:
             return
@@ -577,7 +749,7 @@ def montar_opcoes(
 ) -> dict:
     """Traduz o que foi pedido na linha de comando para as opções do yt-dlp."""
     sufixo = sufixo_do_trecho(args.trecho)
-    modelo = PASTA_DA_PLAYLIST + NUMERO_NA_PLAYLIST + TITULO + sufixo
+    modelo = PASTA_DA_PLAYLIST + NUMERO_NA_PLAYLIST + TITULO + sufixo + FIM_DO_NOME
 
     opcoes = {
         "paths": {"home": str(args.pasta)},
@@ -649,6 +821,10 @@ def adicionar_posprocessadores(
     """
     from yt_dlp.postprocessor.ffmpeg import FFmpegMetadataPP
 
+    # escolhe o nome do arquivo ("video" é logo antes de o yt-dlp montar o nome)
+    nome = NomeDoArquivo(ydl, args.trecho, ffmpeg)
+    ydl.add_post_processor(criar_pp_que_chama(nome.escolher)(ydl), when="video")
+
     # mostra o título antes de cada download
     ydl.add_post_processor(criar_pp_que_chama(tela.novo_video)(ydl), when="before_dl")
 
@@ -672,9 +848,12 @@ def adicionar_posprocessadores(
         corte = criar_corte_mp3_pp(args.trecho)
         ydl.add_post_processor(corte(ydl), when="post_process")
 
-    # a capa entra por último
+    # a capa entra depois de tudo
     if ffmpeg:
         ydl.add_post_processor(criar_capa_pp(yt_dlp)(ydl), when="post_process")
+
+    # com o arquivo pronto, troca o nome provisório pelo definitivo
+    ydl.add_post_processor(criar_pp_que_chama(nome.concluir)(ydl), when="post_process")
 
 
 def recusar_drm(url: str, yt_dlp) -> None:

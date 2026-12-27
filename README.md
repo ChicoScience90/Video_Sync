@@ -60,6 +60,10 @@ Dá para colar vários links de uma vez: eles entram na fila e baixam um por vez
 Cada download mostra o andamento, e no fim aparecem os botões para abrir o arquivo
 ou mostrar na pasta.
 
+Se a pasta já tiver outro vídeo com o mesmo título, o novo ganha um número, como
+`Video by fulano (2).mp4`. É comum no Instagram, onde os vídeos de uma conta têm todos
+o mesmo título.
+
 #### Vídeo do computador para áudio
 
 Na aba **Converter em áudio**, o vídeo que já está no seu computador vira áudio:
@@ -188,6 +192,8 @@ Como o programa é feito:
 Antes de publicar uma versão, abra o `Baixador.exe` extraído do zip e confira:
 
 - [ ] um link do YouTube baixa em vídeo e em MP3;
+- [ ] dois vídeos do Instagram da mesma conta ficam os dois na pasta, o segundo com
+  `(2)` no nome;
 - [ ] um link de uma série da Netflix mostra a mensagem do DRM e não baixa nada;
 - [ ] um vídeo arrastado na aba **Converter em áudio** vira MP3;
 - [ ] um vídeo com fala em português, na aba **Legendar vídeo**, ganha o `.srt`;
@@ -284,6 +290,10 @@ navegador com `--cookies cookies.txt`.
 **Download interrompido.** Se você parar um download com Ctrl+C, rode o mesmo comando
 de novo para continuar de onde parou. Rodar de novo um download que já terminou não
 baixa o arquivo outra vez.
+
+**Nome do arquivo.** É o título do vídeo. Se a pasta já tiver outro vídeo com o mesmo
+título, o novo ganha um número: `Meu vídeo (2).mp4`. Enquanto baixa, o arquivo tem um
+código no nome, como `Meu vídeo [1a2b3c4d].mp4.part`, que some no fim.
 
 ### Extrair o áudio de vídeos: `extrair_audio.py`
 

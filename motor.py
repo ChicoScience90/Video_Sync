@@ -421,9 +421,7 @@ class TelaDaTarefa(Tela):
     def ao_baixar(self, d: dict) -> None:
         self.conferir_cancelamento()
 
-        # mesma regra da Tela: "baixando" é download de verdade
-        if d["status"] == "downloading":
-            self.ja_existia = False
+        # como na Tela: o arquivo que já estava pronto não é download (nem resto)
         if self.ja_existia:
             return
 
