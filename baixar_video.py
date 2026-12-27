@@ -79,10 +79,10 @@ TITULO             = "%(title,id).150B"
 
 # Mensagem de cada etapa depois do download (a chave é o nome do pós-processador).
 ETAPAS = {
-    "Merger":       "Juntando vídeo e áudio...",
-    "ExtractAudio": "Convertendo para MP3...",
-    "Corte":        "Cortando o trecho...",
-    "Capa":         "Colocando a capa...",
+    "Merger": "Juntando vídeo e áudio...",
+    "Audio":  "Convertendo para MP3...",
+    "Corte":  "Cortando o trecho...",
+    "Capa":   "Colocando a capa...",
 }
 
 AVISO_RECODIFICAR = " (o vídeo é recortado e recodificado, então demora um pouco mais)"
@@ -317,6 +317,27 @@ def criar_pp_que_chama(funcao):
             return [], info
 
     return ChamarPP
+
+
+def criar_audio_pp(tela: Tela):
+    """Cria o pós-processador que converte para MP3 sem apagar um vídeo da pessoa.
+
+    Depois de converter, o yt-dlp apaga o arquivo de onde tirou o som. Só que, em
+    sites que entregam imagem e som juntos, esse arquivo pode ser o vídeo do mesmo
+    link, baixado antes: ele já está na pasta, com o mesmo nome, e é aproveitado.
+    """
+    from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP
+
+    class AudioPP(FFmpegExtractAudioPP):
+        def run(self, info):
+            sobras, info = super().run(info)
+            # só é sobra o que foi baixado agora; o que já estava na pasta fica
+            if sobras and not info.get("__real_download"):
+                sobras = []
+                tela.ja_existia = False  # o vídeo já existia, mas o MP3 é novo
+            return sobras, info
+
+    return AudioPP
 
 
 def criar_corte_mp3_pp(trecho: tuple[float, float | None]):
@@ -576,17 +597,11 @@ def montar_opcoes(
         "postprocessor_hooks": [tela.ao_processar],
         "post_hooks": [tela.ao_terminar],
     }
-    posprocessos = []
 
     if args.mp3:
         # só o áudio; "final_ext" faz o yt-dlp reconhecer um MP3 que já foi baixado
         opcoes["format"] = "bestaudio/best"
         opcoes["final_ext"] = "mp3"
-        posprocessos.append({
-            "key": "FFmpegExtractAudio",
-            "preferredcodec": "mp3",
-            "preferredquality": QUALIDADE_MP3,
-        })
     else:
         # prefere H.264 + AAC, que abre em qualquer lugar; com -q, a resolução vem antes
         if args.qualidade:
@@ -600,23 +615,13 @@ def montar_opcoes(
         opcoes["ffmpeg_location"] = ffmpeg
         registrar_ffmpeg(ffmpeg)
 
-        # título, autor e data dentro do arquivo (o extrair_audio.py leva isso para o
-        # MP3); num trecho, os capítulos do vídeo inteiro ficariam com tempos errados
-        posprocessos.append({
-            "key": "FFmpegMetadata",
-            "add_metadata": True,
-            "add_chapters": not args.trecho,
-        })
-
         # baixa a miniatura e converte para JPG, o formato de capa que todo player lê
         opcoes["writethumbnail"] = True
-        posprocessos.append({
+        opcoes["postprocessors"] = [{
             "key": "FFmpegThumbnailsConvertor",
             "format": "jpg",
             "when": "before_dl",
-        })
-
-    opcoes["postprocessors"] = posprocessos
+        }]
 
     if args.trecho and not args.mp3:
         # O vídeo é cortado durante o download: só a parte pedida é baixada (inf = até
@@ -638,7 +643,12 @@ def montar_opcoes(
 def adicionar_posprocessadores(
     ydl, args: argparse.Namespace, tela: Tela, ffmpeg: str | None, yt_dlp
 ) -> None:
-    """Adiciona as etapas feitas aqui (as do próprio yt-dlp vêm de montar_opcoes)."""
+    """Adiciona as etapas feitas antes e depois de cada download.
+
+    As de depois ("post_process") rodam na ordem em que são adicionadas aqui.
+    """
+    from yt_dlp.postprocessor.ffmpeg import FFmpegMetadataPP
+
     # mostra o título antes de cada download
     ydl.add_post_processor(criar_pp_que_chama(tela.novo_video)(ydl), when="before_dl")
 
@@ -647,10 +657,20 @@ def adicionar_posprocessadores(
         conferir = criar_pp_que_chama(conferir_trecho(args.trecho))
         ydl.add_post_processor(conferir(ydl), when="pre_process")
 
-        # o MP3 é cortado depois da conversão e dos metadados, antes da capa
-        if args.mp3:
-            corte = criar_corte_mp3_pp(args.trecho)
-            ydl.add_post_processor(corte(ydl), when="post_process")
+    if args.mp3:
+        audio = criar_audio_pp(tela)
+        ydl.add_post_processor(audio(ydl, "mp3", QUALIDADE_MP3), when="post_process")
+
+    if ffmpeg:
+        # título, autor e data dentro do arquivo (o extrair_audio.py leva isso para o
+        # MP3); num trecho, os capítulos do vídeo inteiro ficariam com tempos errados
+        metadados = FFmpegMetadataPP(ydl, add_chapters=not args.trecho)
+        ydl.add_post_processor(metadados, when="post_process")
+
+    # o MP3 é cortado depois da conversão e dos metadados, antes da capa
+    if args.trecho and args.mp3:
+        corte = criar_corte_mp3_pp(args.trecho)
+        ydl.add_post_processor(corte(ydl), when="post_process")
 
     # a capa entra por último
     if ffmpeg:

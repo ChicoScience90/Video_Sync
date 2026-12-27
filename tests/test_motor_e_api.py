@@ -1,24 +1,40 @@
-"""Testes das tarefas do motor.py (legenda e DRM) e das opções do baixador.py."""
+"""Testes das tarefas do motor.py (legenda e downloads) e do baixador.py."""
 
 from __future__ import annotations
 
+import functools
+import http.server
 import importlib.util
 import json
+import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import baixador
+import baixar_video
 import legendar
 import motor
 from legendar import ErroLegenda, Segmento
+
+TEM_YT_DLP = importlib.util.find_spec("yt_dlp") is not None
+FFMPEG = baixar_video.encontrar_ffmpeg()
 
 
 def tarefa_de_legenda(**campos) -> motor.Tarefa:
     pedido = {"id": 1, "url": "", "tipo": "legendar", "pasta": "",
               "video_local": "C:/videos/viagem.mp4"}
     return motor.Tarefa(**{**pedido, **campos})
+
+
+def motor_sem_fila(ffmpeg: str | None = None) -> motor.Motor:
+    """Um Motor sem chamar o __init__, que abriria a thread da fila."""
+    m = motor.Motor.__new__(motor.Motor)
+    m.ffmpeg, m.deno, m.navegador = ffmpeg, None, None
+    m.versao, m._trava = 0, threading.RLock()
+    return m
 
 
 def sem_traducao(transcrever):
@@ -85,11 +101,7 @@ class TestMotorLegendar(unittest.TestCase):
             self.addCleanup(troca.stop)
         self.addCleanup(self._temporaria.cleanup)
 
-        # sem chamar o __init__, que abriria a thread da fila
-        self.motor = motor.Motor.__new__(motor.Motor)
-        self.motor.ffmpeg = "ffmpeg"
-        self.motor.versao = 0
-        self.motor._trava = motor.threading.RLock()
+        self.motor = motor_sem_fila(ffmpeg="ffmpeg")
 
     def legendar(self, transcrever, **campos):
         tarefa = tarefa_de_legenda(video_local=str(self.video), **campos)
@@ -200,7 +212,7 @@ class TestMotorLegendar(unittest.TestCase):
 # Motor._baixar_video com links protegidos (nada disso usa a internet)
 # ──────────────────────────────────────────────────────────────────────────────────────
 
-@unittest.skipUnless(importlib.util.find_spec("yt_dlp"), "precisa do yt-dlp instalado")
+@unittest.skipUnless(TEM_YT_DLP, "precisa do yt-dlp instalado")
 class TestMotorComDrm(unittest.TestCase):
     def test_mostra_so_a_dica_em_portugues(self):
         import yt_dlp
@@ -212,14 +224,88 @@ class TestMotorComDrm(unittest.TestCase):
         for url in ("https://www.netflix.com/title/80057281",
                     "https://www.disneyplus.com/play/x"):
             with self.subTest(url=url), sem_internet:
-                m = motor.Motor.__new__(motor.Motor)
-                m.ffmpeg = m.deno = m.navegador = None
-                m.versao, m._trava = 0, motor.threading.RLock()
                 tarefa = motor.Tarefa(id=1, url=url, tipo="video", pasta="")
-                m._baixar_video(tarefa)
+                motor_sem_fila()._baixar_video(tarefa)
                 self.assertEqual(tarefa.estado, motor.ERRO)
                 self.assertEqual(tarefa.dica, motor.DICAS["drm"])
                 self.assertEqual(tarefa.erro, "")
+
+
+# ──────────────────────────────────────────────────────────────────────────────────────
+# Motor._baixar_video de verdade, com um vídeo servido pelo próprio computador
+# ──────────────────────────────────────────────────────────────────────────────────────
+
+class ServidorCalado(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+@unittest.skipUnless(TEM_YT_DLP and FFMPEG, "precisa do yt-dlp e do ffmpeg")
+class TestMotorBaixando(unittest.TestCase):
+    """O link entrega imagem e som num arquivo só, como fazem vários sites."""
+
+    @classmethod
+    def setUpClass(cls):
+        origem = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(origem.cleanup)
+        subprocess.run(
+            [FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=d=1:s=64x64",
+             "-f", "lavfi", "-i", "sine=d=1", str(Path(origem.name) / "clipe.mp4")],
+            check=True,
+        )
+        pedidos = functools.partial(ServidorCalado, directory=origem.name)
+        servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), pedidos)
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        cls.addClassCleanup(servidor.server_close)
+        cls.addClassCleanup(servidor.shutdown)
+        cls.link = f"http://127.0.0.1:{servidor.server_port}/clipe.mp4"
+
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.pasta = Path(temporaria.name)
+
+    def tarefa(self, tipo: str) -> motor.Tarefa:
+        return motor.Tarefa(id=1, url=self.link, tipo=tipo, pasta=str(self.pasta))
+
+    def baixar(self, tarefa: motor.Tarefa) -> motor.Tarefa:
+        motor_sem_fila(FFMPEG)._baixar_video(tarefa)
+        return tarefa
+
+    def na_pasta(self) -> list[str]:
+        return sorted(arquivo.name for arquivo in self.pasta.iterdir())
+
+    def test_mp3_nao_apaga_o_video_do_mesmo_link(self):
+        self.baixar(self.tarefa("video"))
+        video = (self.pasta / "clipe.mp4").read_bytes()
+        tarefa = self.baixar(self.tarefa("audio"))
+        self.assertEqual(self.na_pasta(), ["clipe.mp3", "clipe.mp4"])
+        self.assertEqual((self.pasta / "clipe.mp4").read_bytes(), video)
+        # o vídeo já existia, mas o MP3 é novo: "Pronto", e não "Já estava baixado"
+        self.assertEqual((tarefa.estado, tarefa.ja_existiam), (motor.CONCLUIDO, 0))
+
+    def test_mp3_sozinho_nao_deixa_sobras(self):
+        self.baixar(self.tarefa("audio"))
+        self.assertEqual(self.na_pasta(), ["clipe.mp3"])
+        # de novo, o mesmo MP3: aí sim já estava baixado
+        self.assertEqual(self.baixar(self.tarefa("audio")).ja_existiam, 1)
+        self.assertEqual(self.na_pasta(), ["clipe.mp3"])
+
+    def test_cancelar_a_conversao_nao_apaga_o_video(self):
+        from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP
+
+        self.baixar(self.tarefa("video"))
+        tarefa = self.tarefa("audio")
+        converter = FFmpegExtractAudioPP.run_ffmpeg
+
+        def cancelar_no_meio(*args):
+            tarefa.cancelar = True  # a pessoa clicou em Cancelar
+            return converter(*args)
+
+        with mock.patch.object(FFmpegExtractAudioPP, "run_ffmpeg", cancelar_no_meio):
+            self.baixar(tarefa)
+        self.assertEqual(tarefa.estado, motor.CANCELADO)
+        self.assertIn("clipe.mp4", self.na_pasta())
 
 
 # ──────────────────────────────────────────────────────────────────────────────────────
@@ -316,8 +402,6 @@ class TestApi(ComConfigTemporaria):
         self.assertEqual(pedido["modelo_whisper"], "small")
 
     def test_salvar_ao_mesmo_tempo_nao_perde_nada(self):
-        import threading
-
         erros = []
 
         def salvar(valor):
